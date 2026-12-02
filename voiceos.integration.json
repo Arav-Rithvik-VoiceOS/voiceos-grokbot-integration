@@ -153,14 +153,10 @@
       "name": "grokbot_prepare_message",
       "title": "Check message recipients",
       "hidePermissionToggle": true,
-      "description": "Use FIRST to verify the recipient of a group send or a send with no named bot against the live roster. Pass a name exactly as spoken, or a short task/topic for routing an unnamed request. Respect the recipient returned by this tool. If it asks which bot, ask the user and stop. This tool does not send anything.",
+      "description": "Use FIRST to verify the recipients of a group send against the live roster: an existing group, or two or more bots for a new group. Pass names exactly as spoken. Respect the recipients returned by this tool. If it asks which bot or group, ask the user and stop. This tool does not send anything. Not for a message to one bot: that is grokbot_send with a botId.",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "bot": {
-            "type": "string",
-            "description": "One bot's name as the user said it, or a known ID. Omit for groups."
-          },
           "group": {
             "type": "string",
             "description": "An existing group's name as the user said it, or its ID."
@@ -182,14 +178,6 @@
           "groupName": {
             "type": "string",
             "description": "A new group name, composed as the user would type it."
-          },
-          "requestText": {
-            "type": "string",
-            "description": "Current user request supplied by VoiceOS."
-          },
-          "task": {
-            "type": "string",
-            "description": "Task or project context for a request with no named recipient."
           }
         },
         "required": []
@@ -205,29 +193,21 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "confirmationContext": {
+          "addressedAs": {
             "type": "string",
-            "description": "Internal: copy confirmationContext unchanged from the successful grokbot_prepare_message result, if present. Never compose it yourself."
+            "description": "Fill this first. Break down the request: who is the user asking to RECEIVE this message, and how do you know? The bot may be named, implied by a follow-up or the conversation, or the one bot whose role or description clearly fits the task. Say which. A name that only appears inside the task (e.g. \"draft a message to Jerome\") is part of the task, not the recipient. If the user only says something general like \"Grok Bot\" or \"my bot\", say that no bot is chosen."
           },
-          "bot": {
+          "task": {
             "type": "string",
-            "description": "The bot's name as spoken or the exact ID from preparation. Only a bot the user named. For an unnamed task omit the bot: VoiceOS opens the bot list so the user picks one. Never pick a bot by role or use the main bot. Ask which bot when an explicit name is ambiguous."
+            "description": "Fill this second. What the user wants that recipient to do, in a few words. Names mentioned inside the task (e.g. \"draft a message to Jerome\") belong here, not in addressedAs."
+          },
+          "botId": {
+            "type": "string",
+            "description": "Fill this third. The exact id, copied as it is, of the one bot your breakdown in addressedAs points to. If the breakdown does not point to exactly one bot, set \"unsure\". Never a name, a group, or a guess."
           },
           "message": {
             "type": "string",
             "description": "The message or task, written TO the bot the way the user would type it: meaning kept, lead-in verbs like 'tell Piper to' dropped, reported speech made direct ('ask Piper how the test is going' → 'How's the test going?'). Send a long task whole, with its line breaks."
-          },
-          "recipientId": {
-            "type": "string",
-            "description": "Internal: recipient ID pinned by the preparation hook. Never compose or change this value."
-          },
-          "requestText": {
-            "type": "string",
-            "description": "Current user request supplied by VoiceOS."
-          },
-          "task": {
-            "type": "string",
-            "description": "Task or project context for a request with no named recipient."
           },
           "files": {
             "type": "array",
@@ -770,243 +750,6 @@
       "visibility": "agent"
     }
   ],
-  "intents": [
-    {
-      "name": "list_bots",
-      "tool": "grokbot_list",
-      "description": "List the user's Grok Bot teammates and group chats. Only list bots, without sending a message or opening a bot's computer. Never when the user gives a task or message to send, even one that names no bot ('send this task to Grok Bot').",
-      "utterances": {
-        "en": [
-          "Show my Grok bots",
-          "List my bots",
-          "Show my bots",
-          "Show me my bots",
-          "Show all my bots",
-          "List my Grok bots",
-          "What bots do I have",
-          "Grok Bot show",
-          "Show Grok Bots"
-        ]
-      },
-      "response": {
-        "en": "Opening Grok Bot."
-      }
-    },
-    {
-      "name": "show_bot",
-      "tool": "grokbot_show",
-      "description": "Open one known Grok Bot's conversation and current progress. Do not send a message or show its computer screen. Never when the user gives a task or message to send.",
-      "utterances": {
-        "en": [
-          "Show Grok bot {bot}",
-          "Show me {bot}",
-          "What is {bot} doing",
-          "Show {bot}'s progress",
-          "How is {bot} doing",
-          "What's {bot}'s status"
-        ]
-      },
-      "slots": {
-        "bot": {
-          "type": "enum",
-          "valuesFrom": "tool",
-          "required": true
-        }
-      },
-      "response": {
-        "en": "Opening {bot}."
-      }
-    },
-    {
-      "name": "send_message",
-      "tool": "grokbot_send",
-      "description": "Send a message or task to one Grok Bot right away and open its live chat. Each bot choice is its name, then its role. A name the user says wins, even if another bot's role fits better. If the user names no bot, pass no bot: VoiceOS opens the bot list and the user picks one. 'Grok Bot', 'a bot' or 'my bot' is the app, not a name. Never pick a bot by role or use the main bot. Ambiguous or unknown spoken names require clarification. 'Send this task to …' and 'dispatch …' are sends. Write the message TO the bot, the way the user would type it: it is sent exactly as written. Make reported speech direct ('ask <bot> how the test is going' → 'How's the test going?'). Drop the lead-in, keep the meaning and line breaks, capital first letter, right end punctuation. A long task is one whole message. Reject groups, multiple recipients, or separate actions outside the message.",
-      "utterances": {
-        "en": [
-          "Send a message to {bot} asking {message}",
-          "Ask {bot} {message}",
-          "Ask {bot} to {message}",
-          "Message {bot} saying {message}",
-          "Send {bot} a message saying {message}",
-          "Tell Grok bot {bot} to {message}",
-          "Grok Bot send {bot} {message}",
-          "Have {bot} {message}",
-          "Get {bot} to {message}",
-          "Send this task to {bot}: {message}",
-          "Send this to {bot}: {message}",
-          "Dispatch a task to {bot}: {message}",
-          "Dispatch {message} to {bot}",
-          "Give {bot} this task: {message}",
-          "Give {bot} a task to {message}",
-          "Tell {bot} {message}",
-          "Tell {bot} to {message}",
-          "Say {message} to {bot}",
-          "Message {bot} {message}",
-          "Text {bot} {message}"
-        ]
-      },
-      "slots": {
-        "bot": {
-          "type": "enum",
-          "valuesFrom": "tool",
-          "required": true
-        },
-        "message": {
-          "type": "string",
-          "required": true,
-          "examples": [
-            "How's the screen test going?",
-            "Summarize today's updates.",
-            "Can you check the latest build?"
-          ]
-        }
-      },
-      "response": {
-        "en": "Sending your message."
-      }
-    },
-    {
-      "name": "view_screen",
-      "tool": "view_bot_desktop_live",
-      "description": "Show the live screen of ONE named bot in the notch: see its screen, watch it, or what it is working on. Not a bigger or separate window, not its messages.",
-      "utterances": {
-        "en": [
-          "Show me {bot}'s screen",
-          "What's {bot} working on",
-          "Watch {bot}"
-        ]
-      },
-      "slots": {
-        "bot": {
-          "type": "enum",
-          "valuesFrom": "tool",
-          "required": true
-        }
-      },
-      "response": {
-        "en": "Here is {bot}'s screen."
-      }
-    },
-    {
-      "name": "open_chat",
-      "tool": "grokbot_thread",
-      "description": "Open or show the conversation with ONE named bot. Only for seeing or opening the chat. Not for questions about what the bot said, summaries, or sending a message.",
-      "utterances": {
-        "en": [
-          "Open my chat with {bot}",
-          "Show {bot}'s messages",
-          "Open {bot}'s conversation"
-        ]
-      },
-      "slots": {
-        "bot": {
-          "type": "enum",
-          "valuesFrom": "tool",
-          "required": true
-        }
-      },
-      "fixedArgs": {
-        "show": true
-      },
-      "response": {
-        "en": "Here is your chat with {bot}."
-      }
-    },
-    {
-      "name": "create_bot",
-      "tool": "grokbot_create",
-      "description": "Create a new Grok bot when the user gives BOTH a name and what the bot should do. Not when either is missing.",
-      "utterances": {
-        "en": [
-          "Create a bot named {name} that {description}",
-          "Make a new bot called {name} to {description}"
-        ]
-      },
-      "slots": {
-        "name": {
-          "type": "string",
-          "required": true
-        },
-        "description": {
-          "type": "string",
-          "required": true
-        }
-      },
-      "response": {
-        "en": "Creating {name}."
-      }
-    },
-    {
-      "name": "mute_bot",
-      "tool": "grokbot_notifications",
-      "description": "Turn OFF notifications for ONE named bot. Not for all bots, and not to turn them on.",
-      "utterances": {
-        "en": [
-          "Turn off notifications for {bot}",
-          "Turn off {bot}'s notifications",
-          "Mute {bot}",
-          "Stop notifications from {bot}",
-          "Silence {bot}"
-        ]
-      },
-      "slots": {
-        "bot": {
-          "type": "enum",
-          "valuesFrom": "tool",
-          "required": true
-        }
-      },
-      "fixedArgs": {
-        "enabled": false
-      },
-      "response": {
-        "en": "Turning off {bot}'s notifications."
-      }
-    },
-    {
-      "name": "unmute_bot",
-      "tool": "grokbot_notifications",
-      "description": "Turn ON notifications for ONE named bot. Not for all bots, and not to turn them off.",
-      "utterances": {
-        "en": [
-          "Turn on notifications for {bot}",
-          "Turn on {bot}'s notifications",
-          "Unmute {bot}",
-          "Notify me about {bot}"
-        ]
-      },
-      "slots": {
-        "bot": {
-          "type": "enum",
-          "valuesFrom": "tool",
-          "required": true
-        }
-      },
-      "fixedArgs": {
-        "enabled": true
-      },
-      "response": {
-        "en": "Turning on {bot}'s notifications."
-      }
-    },
-    {
-      "name": "help",
-      "tool": "grokbot_help",
-      "description": "Show how to use Grok Bot and what the user can say to it. Never for connecting, signing in or setup: VoiceOS connects Grok Bot like every other app.",
-      "utterances": {
-        "en": [
-          "How do I use Grok Bot",
-          "What can Grok Bot do",
-          "Grok Bot help",
-          "Show me how to use Grok Bot",
-          "How does Grok Bot work"
-        ]
-      },
-      "response": {
-        "en": "Opening Grok Bot."
-      }
-    }
-  ],
   "asr": {
     "vocabulary": [
       "Grok Bot",
@@ -1016,7 +759,6 @@
   "hooks": {
     "preToolUse": {
       "scope": "own"
-    },
-    "transcript": {}
+    }
   }
 }

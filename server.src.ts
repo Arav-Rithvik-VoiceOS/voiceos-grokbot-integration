@@ -9,7 +9,7 @@
 // FIRST import, on purpose: rebinds console.log/info/warn/debug to stderr
 // before any dependency runs, so no stray stdout line corrupts the MCP wire.
 import "./stdoutGuard.ts";
-import { BrowserLoginRequired, ClientVersionRejected, DeliveryUnknown, browserAccount, browserSelected, browserPrefs, browserRoutingHistory, expectHostVault, useHostVault } from "./browserSession.ts";
+import { BrowserLoginRequired, ClientVersionRejected, DeliveryUnknown, browserAccount, browserSelected, browserPrefs, expectHostVault, useHostVault } from "./browserSession.ts";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -56,16 +56,31 @@ import { ReplyNotices, shortBotName } from "./replyNotices.ts";
 import { RFB_B64 } from "./assets.generated.ts";
 import { guideCard, reconnectCard, showCard, rosterData, orbIcon, type ShowOpen, toBot, toThread, confirmationRows, confirmationContext, type ConfirmRow, GROK_COLOR_IDS, GROK_SHAPE_IDS, normalizeColorId, normalizeShapeId } from "./cards.ts";
 
-import { PREPARE_DESCRIPTION, SEND_MODEL_DESCRIPTION, SEND_BOT_DESCRIPTION, CARD_SEND_DESCRIPTION, GROUP_DESCRIPTION, refersToBot, CONTEXT_DESCRIPTION, botChoiceLabel, resolveMessageRecipient, tidySpoken, resolveMessageGroup, threadForModel, THREAD_DESCRIPTION, type MessageArgs } from "./messaging.ts";
+import { PREPARE_DESCRIPTION, SEND_MODEL_DESCRIPTION, SEND_BOT_ID_DESCRIPTION, SEND_ADDRESSED_AS_DESCRIPTION, SEND_TASK_DESCRIPTION, UNSURE_BOT_ID, FILES_NEED_BOT, MESSAGE_NEEDS_BOT, CARD_SEND_DESCRIPTION, GROUP_DESCRIPTION, CONTEXT_DESCRIPTION, resolveMessageRecipient, tidySpoken, resolveMessageGroup, threadForModel, THREAD_DESCRIPTION, type MessageArgs } from "./messaging.ts";
 import { acknowledgeChat, conversationSnapshot, conversationImage, conversationEntry, performConversationAction } from "./conversationService.ts";
 import { needsAttention, toCardThread, type CardItem } from "./conversation.ts";
-import { IntentRoster, registerIntentSupport } from "./intents.ts";
-import { INTENT_SLOT_VALUES_META_KEY } from "./intentSdk.generated.js";
+import { BotListRouting } from "./botList.ts";
+import { RosterCache, registerToolHooks } from "./toolHooks.ts";
 
 const server = new McpServer({ name: TOOLKIT, version: "1.0.0" });
-const intentRoster = new IntentRoster(readAgents);
-const listAgents = () => intentRoster.refresh();
-intentRoster.primary = async () => (await rosterPrefs()).mainId;
+/** The last roster, for the preToolUse hook (toolHooks.ts). */
+const rosterCache = new RosterCache(() => listAgents());
+/** Every roster read goes to the gateway; none is served from a cache. Each
+ * result also refreshes the bot list in grokbot_send's text, so the model sees
+ * the account's bots as of the last read. Signed out empties that list. */
+async function listAgents(): Promise<Agent[]> {
+  try {
+    const agents = await readAgents();
+    rosterCache.note(agents);
+    // botList is created right after grokbot_send is registered, before any
+    // tool or host request can run, so it always exists here.
+    botList.noteRoster(agents);
+    return agents;
+  } catch (error) {
+    botList.noteError(error);
+    throw error;
+  }
+}
 /** The sidebar's pins, sections and Main Bot, as the Grok Bot app orders its
  * roster. Local files plus one quick gateway read, so it is memoized briefly:
  * a card and its first refreshes share one read, and a failure is just "no
@@ -95,14 +110,6 @@ function rosterPrefs(): Promise<SidebarPrefs> {
  * (tables, highlighted code) is far larger than its text. */
 const recentRows = async (id: string): Promise<ConfirmRow[]> =>
   confirmationRows(toThread((await transcriptTail(id, 6)).entries ?? [], 12_000));
-intentRoster.recentRows = recentRows;
-intentRoster.recentTopics = async (bots, signal) => {
-  const histories = browserSelected()
-    ? await browserRoutingHistory(bots, signal)
-    : await withoutWaking(() => Promise.all(bots.map(async b => (await transcriptTail(b.id, 6)).entries ?? [])));
-  return histories.map(entries => entries.filter(e => e.role === "user" || e.role === "assistant" || e.kind === "send-message")
-    .map(e => entryText(e).slice(0, 700)));
-};
 
 /** A tool result: JSON for the model, plus (optionally) a live glance card. */
 function result(payload: Record<string, unknown>, glance?: Record<string, unknown>) {
@@ -194,10 +201,20 @@ server.server.oninitialized = () =>
   }).catch((error) => log("Grok Bot vault setup failed:", error));
 
 // The trusted Settings window starts login through this private host request.
+// When the answer shows a new sign-in state (signed in, signed out), the bot
+// list in grokbot_send's text is read again at once, not in 5 minutes.
+let accountState: string | undefined;
 server.server.setRequestHandler(z.object({
   method: z.literal("voiceos/grokbot/account"),
   params: z.object({ action: z.enum(["status", "connect", "disconnect"]) }),
-}), ({ params }) => browserAccount(params.action));
+}), async ({ params }) => {
+  const answer = await browserAccount(params.action);
+  if (answer.state !== accountState) {
+    accountState = answer.state;
+    void botList.refresh();
+  }
+  return answer;
+});
 
 // ── Reminder buttons ──────────────────────────────────────────────────────────
 //
@@ -672,8 +689,20 @@ async function conversationCard(agents: Agent[], open: ShowOpen, tail: { entries
 }
 const openOf = (bot: Agent): ShowOpen => (bot.isGroup ? { group: bot.id } : { bot: bot.id });
 
+/** No clear bot for a message: the bot list opens with the message waiting in
+ * its box, and the bot the user taps gets it when they press send. Files need
+ * a spoken name instead. This path never sends (VOS-1672). */
+async function openBotListFor(agents: Agent[], text: string, hasFiles: boolean) {
+  if (hasFiles) throw new IntegrationError("not_found", FILES_NEED_BOT);
+  const { recent, cursors } = await rosterThreads(agents);
+  return result(
+    { opened: true, sent: false, needsBot: true, message: text ? MESSAGE_NEEDS_BOT : "Which bot do you want? Tap one in the notch." },
+    showCard(agents, undefined, recent, cursors, undefined, await rosterPrefs(), text || undefined),
+  );
+}
+
 // ── READ: grokbot_show ───────────────────────────────────────────────────────
-const showTool = server.registerTool(
+server.registerTool(
   "grokbot_show",
   {
     title: "Show bots",
@@ -686,7 +715,6 @@ const showTool = server.registerTool(
         .describe("A bot's name as the user said it, e.g. 'Piper'. Omit to list every bot."),
     },
     annotations: { readOnlyHint: true },
-    _meta: { [INTENT_SLOT_VALUES_META_KEY]: { bot: [] } },
   },
   async (args: { bot?: string }) =>
     handle("grokbot_show", async () => {
@@ -889,7 +917,7 @@ server.registerTool("grokbot_card_action", {
 }, (args: { bot: string; entryId?: string; action: "answer" | "dismiss" | "open"; values?: string[]; custom?: string }) => cardRequest("grokbot_card_action", () => performConversationAction(args)));
 
 // ── READ: grokbot_thread ─────────────────────────────────────────────────────
-const threadTool = server.registerTool(
+server.registerTool(
   "grokbot_thread",
   {
     title: "Read a bot's messages",
@@ -925,58 +953,41 @@ const threadTool = server.registerTool(
     }),
 );
 
-// Resolve live identities before selecting a tool that opens confirmation.
+// Resolve live group identities before grokbot_group. A 1:1 send needs no
+// preparation: grokbot_send checks its exact botId itself (VOS-1672).
 server.registerTool("grokbot_prepare_message", {
   title: "Check message recipients",
   description: PREPARE_DESCRIPTION,
   inputSchema: {
-    bot: z.string().optional().describe("One bot's name as the user said it, or a known ID. Omit for groups."),
     group: z.string().optional().describe("An existing group's name as the user said it, or its ID."),
     members: z.union([z.array(z.string()), z.string()]).optional().describe("Group members as the user said them, or their IDs."),
     groupName: z.string().optional().describe("A new group name, composed as the user would type it."),
-    requestText: z.string().optional().describe("Current user request supplied by VoiceOS."),
-    task: z.string().optional().describe("Task or project context for a request with no named recipient."),
-    // No `message`: the model writes it once, in grokbot_send / grokbot_group.
+    // No `message`: the model writes it once, in grokbot_group.
     // Taking it here too made a long task get typed twice (~15 s more).
   },
   annotations: { readOnlyHint: true },
 }, async (args: MessageArgs) => handle("grokbot_prepare_message", async () => {
+  if (args.group === undefined && args.members === undefined && args.groupName === undefined) {
+    throw new IntegrationError("not_found", "Which group, or which bots, should get this group message? To message one bot, use grokbot_send with its botId.");
+  }
   const agents = await listAgents();
-  if (args.bot !== undefined && (args.group !== undefined || args.members !== undefined)) {
-    throw new IntegrationError("not_found", "Choose one bot or a group of bots.");
+  const { existing, memberIds } = resolveMessageGroup(args, agents);
+  if (!existing && !memberIds.length && args.members === undefined && args.groupName === undefined) {
+    throw new IntegrationError("not_found", "Which bot or group do you want to message?");
   }
-  const individual = args.group === undefined && args.members === undefined && args.groupName === undefined;
-  let route: Awaited<ReturnType<typeof intentRoster.chooseRecipient>> | undefined;
-  let target: Agent | undefined;
-  let resolved: MessageArgs;
-  if (individual) {
-    const bots = agents.filter(a => !a.isGroup);
-    if (!bots.length) throw new IntegrationError("not_found", "You don't have any Grok bots yet.");
-    route = await intentRoster.chooseRecipient(bots, args);
-    target = route.bot;
-    resolved = { bot: target.id };
-  } else {
-    const { existing, memberIds } = resolveMessageGroup(args, agents);
-    target = existing;
-    if (!existing && !memberIds.length && args.members === undefined && args.groupName === undefined) {
-      throw new IntegrationError("not_found", "Which bot or group do you want to message?");
-    }
-    const { message: _dropped, ...rest } = args;
-    resolved = { ...rest, ...(existing ? { group: existing.id } : {}), members: memberIds };
-  }
+  const { message: _dropped, ...rest } = args;
+  const resolved: MessageArgs = { ...rest, ...(existing ? { group: existing.id } : {}), members: memberIds };
   const threads: Record<string, ConfirmRow[]> = {};
-  if (target) {
-    try { threads[target.id] = await recentRows(target.id); }
+  if (existing) {
+    try { threads[existing.id] = await recentRows(existing.id); }
     catch { /* Registration can precede the first transcript. */ }
   }
-  const send = individual;
-  const keep = [...(target ? [target.id, ...(target.memberIds ?? [])] : []), ...(Array.isArray(resolved.members) ? resolved.members : [])];
-  const context = confirmationContext(send ? agents.filter(a => !a.isGroup) : agents, threads, keep, send);
+  const keep = [...(existing ? [existing.id, ...(existing.memberIds ?? [])] : []), ...memberIds];
+  const context = confirmationContext(agents, threads, keep);
   // NO glance here, on purpose: a glance on a pre-step becomes the turn's
-  // result on screen, and the chat card grokbot_send / grokbot_group opens
-  // a moment later must be the one the user sees.
-  return result({ ready: true, nextTool: individual ? "grokbot_send" : "grokbot_group",
-    ...(route ? { recipient:{id:route.bot.id,name:route.bot.name,choiceLabel:botChoiceLabel(route.bot)}, routing:{source:route.source} } : {}),
+  // result on screen, and the chat card grokbot_group opens a moment later
+  // must be the one the user sees.
+  return result({ ready: true, nextTool: "grokbot_group",
     args: { ...resolved, confirmationContext: context }, message: "Recipients verified. Call nextTool with the returned args plus the message." });
 }));
 
@@ -1029,60 +1040,38 @@ async function uploadNotchFiles(target: string, files: ReturnType<typeof notchAt
 // sends, and the card opens on Piper's chat with the message flying from the
 // box into the orb, the same as a tap send. No `readOnlyHint` (it sends), and
 // no `confirmation`, so the host's ask switch defaults to "Don't ask".
+// The model picks the bot from the live list in this tool's text (botList.ts)
+// and passes its exact id. The code checks only facts: the id must be one of
+// this account's individual bots in a roster read right now. Anything else
+// (no id, an unknown, stale or other account's id, a group) opens the bot list
+// with the message in the box and sends nothing (VOS-1672).
 const sendTool = server.registerTool(
   "grokbot_send",
   {
     title: "Message a bot",
+    // botList (below) appends the live bot list to this text at once.
     description: SEND_MODEL_DESCRIPTION,
     inputSchema: {
-      confirmationContext: z.string().optional().describe(CONTEXT_DESCRIPTION),
-      bot: z.string().optional().describe(SEND_BOT_DESCRIPTION),
-      task: z.string().optional().describe("Current task or project context for routing."),
-      requestText: z.string().optional().describe("Current user request supplied by VoiceOS."),
+      addressedAs: z.string().optional().describe(SEND_ADDRESSED_AS_DESCRIPTION),
+      task: z.string().optional().describe(SEND_TASK_DESCRIPTION),
+      botId: z.string().optional().describe(SEND_BOT_ID_DESCRIPTION),
       files: notchFileRefs,
-      recipientId: z.string().optional().describe("Internal: recipient ID pinned by the preparation hook. Never compose or change this value."),
-      routedBy: z.string().optional().describe("Internal: set by VoiceOS. Never compose or change this value."),
       message: z
         .string()
         .optional()
         .describe("The message or task, written TO the bot the way the user would type it: meaning kept, lead-in verbs like 'tell Piper to' dropped, reported speech made direct ('ask Piper how the test is going' → 'How's the test going?')."),
-      // Must be declared here too (not just the manifest): the MCP layer parses
-      // args against THIS schema and strips anything not listed, so without it
-      // the card's via:"card" never reaches the handler.
     },
-    _meta: { [INTENT_SLOT_VALUES_META_KEY]: { bot: [] } },
   },
-  async (args: MessageArgs & { recipientId?: string; routedBy?: string; files?: string[] }, extra) =>
+  async (args: { addressedAs?: string; task?: string; botId?: string; message?: string; files?: string[] }, extra) =>
     handle("grokbot_send", async () => {
+      // A fresh read of the signed-in account's roster, never the listed text.
       const agents = await listAgents();
-      const bots = agents.filter(a => !a.isGroup);
-      // A prepared ID is the user's approved recipient. Never switch it if the
-      // account's primary or project match changes while approval is pending.
-      const route = args.recipientId ? undefined : await intentRoster.chooseRecipient(bots, args);
-      const bot = args.recipientId ? bots.find(a => a.id === args.recipientId) : route!.bot;
-      // The user did not name this bot in this turn: the model picked it, or it
-      // was matched by role, a recent chat, or is just the main bot. A prepared
-      // send without a known source counts the same. Never send on a guess. The
-      // user taps the bot on the roster, and the message waits in its box (VOS-1672).
-      const guessed = route ? route.source !== "explicit" : args.routedBy !== "explicit";
-      if (!bot) throw new IntegrationError("not_found", "The prepared Grok Bot is no longer on your roster. Which bot should I use?");
-      // The pin is the model's pick for this send. The whole turn may name
-      // other bots for other sends, so only this send's own `bot` is checked
-      // against it (VOS-1672).
-      if (args.recipientId && args.bot && !refersToBot(args.bot, bot)) {
-        throw new IntegrationError("not_found", "The prepared recipient differs from this message's bot. Which one should receive it?");
-      }
+      const botId = args.botId?.trim();
+      // "unsure" (or no id) is the model saying it does not know which bot.
+      const bot = botId && botId !== UNSURE_BOT_ID ? agents.find(a => a.id === botId && !a.isGroup) : undefined;
       const files = notchAttachments(args.files, extra?._meta);
       const text = tidySpoken(args.message ?? "");
-      if (guessed && files.length)
-        throw new IntegrationError("not_found", "Which bot should get these files? Say its name.");
-      if (guessed && text) {
-        const { recent, cursors } = await rosterThreads(agents);
-        return result(
-          { opened: true, sent: false, needsBot: true, message: "Which bot should get this? Tap one in the notch: your message will be in its box." },
-          showCard(agents, undefined, recent, cursors, undefined, await rosterPrefs(), text),
-        );
-      }
+      if (!bot) return openBotListFor(agents, text, files.length > 0);
       // Read BEFORE sending: the card's history then ends just before this
       // message, which arrives as the fly-in and the live chat's next refresh.
       const tail = await transcriptTail(bot.id, 20);
@@ -1097,6 +1086,10 @@ const sendTool = server.registerTool(
       );
     }),
 );
+
+/** grokbot_send's live bot list (botList.ts). Background reads never wake a
+ * parked computer: a parked read keeps the last list. */
+const botList = new BotListRouting(sendTool, SEND_MODEL_DESCRIPTION, () => withoutWaking(() => listAgents()), error => log("Bot list refresh failed:", error));
 
 // ── WRITE: grokbot_card_send — the card composer's send, NO host confirmation ──
 // The one tool that sends. The manifest entry has no `confirmation` block, so
@@ -1232,7 +1225,7 @@ server.registerTool(
 // ── WRITE: grokbot_notifications (confirmation: declarative card) ────────────
 // The per-bot "Notify on updates" switch from the Grok Bot app. The reply and
 // scheduled-task pings above read it, so muting here silences that bot's pills.
-const notifyTool = server.registerTool(
+server.registerTool(
   "grokbot_notifications",
   {
     title: "Bot notifications",
@@ -1365,7 +1358,7 @@ server.registerTool(
 );
 
 // ── READ: view_bot_desktop_live (live screen of the bot's computer) ──────────
-const screenTool = server.registerTool(
+server.registerTool(
   "view_bot_desktop_live",
   {
     title: "View a bot's live screen",
@@ -1548,11 +1541,11 @@ server.registerTool(
     }),
 );
 
-const intentSupport = registerIntentSupport(server, { named: [showTool, threadTool, screenTool, notifyTool], labeled: [sendTool] }, intentRoster, error => log("Intent roster refresh failed:", error));
+registerToolHooks(server, rosterCache);
 await server.connect(new StdioServerTransport());
 
 // Exit when the host goes away. The background loops below (automation watch,
-// thread watches, intent roster refresh) keep the event loop alive forever, so
+// thread watches, bot list refresh) keep the event loop alive forever, so
 // without this every VoiceOS quit left an orphaned server (PPID 1) polling the
 // gateway. The SDK's StdioServerTransport never listens for stdin EOF — its
 // onclose fires only on an explicit close() — so watch stdin directly, plus
@@ -1561,7 +1554,7 @@ let exiting = false;
 function exitOnHostGone(reason: string): void {
   if (exiting) return;
   exiting = true;
-  intentSupport.stop();
+  botList.stop();
   log(`${reason}; exiting`);
   process.exit(0);
 }
@@ -1569,7 +1562,7 @@ process.stdin.once("end", () => exitOnHostGone("stdin ended"));
 process.stdin.once("close", () => exitOnHostGone("stdin closed"));
 server.server.onclose = () => exitOnHostGone("MCP transport closed");
 
-intentSupport.start();
+botList.start();
 log("server started, awaiting MCP requests on stdio");
 
 // Background: ping when a scheduled task (automation) finishes. Fire-and-forget;

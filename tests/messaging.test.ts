@@ -92,21 +92,10 @@ mock.module("../client.ts", () => ({
 }));
 // server.ts is the published bundle (client.ts inlined), so mocks never reach it.
 await import("../server.src.ts");
+// grokbot_send takes the exact botId the model copied from its tool text
+// (botList.ts); nothing prepares or pins it first (VOS-1672).
 const call = async (name: string, args: any, metadata?: Record<string, unknown>) => {
   try {
-    if (name === "grokbot_send" && args.bot && !args.recipientId) {
-      // Simulate the host preparation hook followed by approval. Direct
-      // unverified handler calls are tested separately in intents.test.ts.
-      await handlers.get("grokbot_show")!({});
-      // VoiceOS always passes the user's words. A bot they name sends at once.
-      args = { requestText: `Message ${args.bot}`, ...args };
-      const hook = await handlers.get("voiceos_hook_pre_tool_use")!({ payload_json: JSON.stringify({
-        hookApiVersion: 1, event: "preToolUse", toolName: name, args,
-      }) });
-      const prepared = JSON.parse(hook.content[0].text);
-      if (prepared.decision === "block") return { isError: true, error: prepared.responseText };
-      args = prepared.updatedArgs ?? args;
-    }
     const handler = handlers.get(name)! as (args: any, extra: any) => Promise<any>;
     const response = await handler(args, { _meta: metadata });
     return { ...JSON.parse(response.content[0].text), isError: response.isError };
@@ -130,7 +119,7 @@ beforeEach(() => {
 test("notch attachment bytes upload to the prepared bot or group before a single message", async () => {
   const bytes = Buffer.from([0, 255, 128, 1, 0]);
   const meta = { "com.voiceos/attachments": { attached_file_0: { name: "proof.bin", base64: bytes.toString("base64") } } };
-  for (const [tool, recipient, id] of [["grokbot_send", { bot: "Piper" }, "p"], ["grokbot_group", { group: "Study group" }, "g"]] as const) {
+  for (const [tool, recipient, id] of [["grokbot_send", { botId: "p" }, "p"], ["grokbot_group", { group: "Study group" }, "g"]] as const) {
     writes.length = 0;
     const r = await call(tool, { ...recipient, files: ["attached_file_0"] }, meta);
     expect(r.sent).toBe(true);
@@ -141,9 +130,10 @@ test("notch attachment bytes upload to the prepared bot or group before a single
   }
   writes.length = 0;
   for (const args of [
-    { bot: "Piper", files: ["attached_file_1"] },
-    { bot: "Piper", files: ["/private/secret"] },
-    { bot: "Piper", recipientId: "t", requestText: "Send Piper the file", files: ["attached_file_0"] },
+    { botId: "p", files: ["attached_file_1"] },
+    { botId: "p", files: ["/private/secret"] },
+    // A name is not an id: with files, the user must say which bot.
+    { botId: "Piper", files: ["attached_file_0"] },
   ]) expect((await call("grokbot_send", args, meta)).isError).toBe(true);
   expect(writes).toEqual([]);
 });
@@ -151,7 +141,7 @@ test("notch attachment bytes upload to the prepared bot or group before a single
 test("a card or notch cannot send a file one byte over the 4 MB limit", async () => {
   const bytes = Buffer.alloc(4 * 1024 * 1024 + 1, 128);
   const base64 = bytes.toString("base64");
-  expect((await call("grokbot_send", { bot: "Piper", files: ["attached_file_0"] }, {
+  expect((await call("grokbot_send", { botId: "p", files: ["attached_file_0"] }, {
     "com.voiceos/attachments": { attached_file_0: { name: "big.mov", base64 } },
   })).isError).toBe(true);
   const r = await call("grokbot_card_upload", { bot: "p", uploadId: "big", name: "big.mov", total: base64.length, offset: 0, chunk: base64 });
@@ -220,38 +210,29 @@ test("asking for a bot's screen opens the roster card on its screen pane", async
   expect(html).not.toContain("network_token=secret");
 });
 
-test("unknown recipients fail lookup without opening a message card", async () => {
-  const r = await call("grokbot_prepare_message", { bot: "James", message: "Hello" });
-  expect(r.isError).toBe(true);
-  expect(r.error).toContain("couldn't find");
-  expect(r._voiceos_glance).toBeUndefined();
+test("the recipient lookup is for groups only; one bot is grokbot_send with a botId", async () => {
+  // `bot` is no longer a lookup field: the schema drops it, and nothing routes it.
+  for (const args of [{ bot: "James", message: "Hello" }, {}]) {
+    const r = await call("grokbot_prepare_message", args);
+    expect(r.isError).toBe(true);
+    expect(r.error).toContain("grokbot_send with its botId");
+    expect(r._voiceos_glance).toBeUndefined();
+  }
   expect(writes).toEqual([]);
 });
-test("live lookup supplies a newly registered bot to an old confirmation", async () => {
-  agents.push({ id: "j", name: "James" });
-  const r = await call("grokbot_prepare_message", { bot: "James", message: "Hello" });
-  expect(r.nextTool).toBe("grokbot_send");
-  expect(r.args.bot).toBe("j");
-  // The message is written once, in the send itself, never passed through.
-  expect(r.args.message).toBeUndefined();
-  expect(JSON.parse(r.args.confirmationContext).bots).toContainEqual(expect.objectContaining({ id: "j", name: "James" }));
-  expect(writes).toEqual([]);
-});
-test("a successful lookup returns plain JSON with no glance, so the thread card can open", async () => {
+test("a successful group lookup returns plain JSON with no glance, so the group card can open", async () => {
   // A glance on this read-only step makes the notch present it as the turn's
-  // result and park the thread card that follows (bare "Piper" header, no card).
-  const direct = await call("grokbot_prepare_message", { bot: "Piper", message: "Hello" });
-  expect(direct.ready).toBe(true);
-  expect(direct._voiceos_glance).toBeUndefined();
+  // result and park the card that follows.
   const group = await call("grokbot_prepare_message", { members: ["Piper", "Theo"], groupName: "Research", message: "Hello" });
   expect(group.ready).toBe(true);
   expect(group._voiceos_glance).toBeUndefined();
 });
-test("message lookup and execution never guess a partial name", async () => {
+test("a name, a partial name or a group id is never a botId: the bot list opens and nothing is sent", async () => {
   agents.push({ id: "j", name: "Jameson" });
-  for (const tool of ["grokbot_prepare_message", "grokbot_send"]) {
-    const r = await call(tool, { bot: "James", message: "Hello" });
-    expect(r.isError).toBe(true);
+  for (const botId of ["James", "Jameson", "jam", "g", "missing-id", ""]) {
+    const r = await call("grokbot_send", { botId, message: "Hello" });
+    expect(r).toMatchObject({ opened: true, sent: false, needsBot: true });
+    expect(cardData(r).data.bots.length).toBeGreaterThan(0);
   }
   expect(writes).toEqual([]);
 });
@@ -268,35 +249,11 @@ test("group lookup preserves drafts and returns resolved member IDs", async () =
   expect(r.args.message).toBeUndefined();
   expect(writes).toEqual([]);
 });
-test("a lookup without a recipient or a verified primary asks which bot", async () => {
-  const r = await call("grokbot_prepare_message", {});
-  expect(r.isError).toBe(true);
-  expect(r.error).toContain("Which Grok Bot");
-  expect(writes).toEqual([]);
-});
-test("direct, prepared and card sends use the same unique Jerome, with no writes when ambiguous", async () => {
-  agents.push({ id:"j",name:"Jerome · BISV Hacks",title:"Sponsorships" });
-  const requestText = "Tell Jerome to collect sponsor emails";
-  // No bot from the model: the bot named in the turn.
-  const prep = await call("grokbot_prepare_message",{ requestText });
-  expect(prep).toMatchObject({ ready:true,args:{bot:"j"},recipient:{id:"j",name:"Jerome · BISV Hacks"},routing:{source:"explicit"} });
-  // The model's bot is kept, but the turn did not name it: it is a guess,
-  // so the send opens the bot list (VOS-1672).
-  expect(await call("grokbot_prepare_message",{ bot:"Piper",requestText })).toMatchObject({ args:{bot:"p"},recipient:{id:"p"},routing:{source:"model"} });
-  expect((await call("grokbot_send",{bot:"Jerome",message:"Hello",requestText})).botId).toBe("j");
-  agents.push({id:"j2",name:"Jerome · Calendar"});
-  const before=writes.length;
-  // "Jerome" now means two bots: ask, never write.
-  expect((await call("grokbot_prepare_message",{requestText})).error).toContain("Jerome · Calendar");
-  expect((await call("grokbot_prepare_message",{bot:"Jerome",requestText})).error).toContain("Jerome · Calendar");
-  expect((await call("grokbot_send",{bot:"Jerome",requestText,message:"Hello"})).isError).toBe(true);
-  // A pin that disagrees with this send's own bot is refused.
-  expect((await call("grokbot_send",{bot:"Jerome · Calendar",recipientId:"j",requestText,message:"Hello"})).isError).toBe(true);
-  expect(writes.length).toBe(before);
-  // An exact, unique bot that VoiceOS checked as named still sends. Without
-  // that check a pinned send opens the bot list (VOS-1672).
-  expect((await call("grokbot_send",{bot:"Jerome · BISV Hacks",recipientId:"j",routedBy:"explicit",requestText,message:"Hello"})).botId).toBe("j");
-  expect((await call("grokbot_card_send",{bot:"j2",message:"Hello"})).botId).toBe("j2");
+test("an exact botId sends to that bot even when two bots share its name", async () => {
+  agents.push({ id: "j", name: "Jerome · BISV Hacks", title: "Sponsorships" }, { id: "j2", name: "Jerome · BISV Hacks" });
+  expect((await call("grokbot_send", { botId: "j2", message: "Hello" })).botId).toBe("j2");
+  expect((await call("grokbot_card_send", { bot: "j", message: "Hello" })).botId).toBe("j");
+  expect(writes).toEqual([["send", "j2", "Hello."], ["send", "j", "Hello"]]);
 });
 test("a voice toggle flips one bot's Notify on updates switch, and skips a no-op write", async () => {
   const off = await call("grokbot_notifications", { bot: "piper", enabled: false });
@@ -316,14 +273,15 @@ test("creation reports pending registration without inventing a roster entry", a
   expect(r.created).toBe(true);
   expect(r.readyToMessage).toBe(false);
   expect(cardData(r).data.bots.some((b: any) => b.name === "James")).toBe(false);
-  const lookup = await call("grokbot_prepare_message", { bot: "James" });
-  expect(lookup.isError).toBe(true);
+  // Not on the roster yet: its id opens the bot list instead of sending.
+  expect(await call("grokbot_send", { botId: "created", message: "Hi" })).toMatchObject({ sent: false, needsBot: true });
   agents.push({ id: "created", name: "James" });
-  expect((await call("grokbot_prepare_message", { bot: "James" })).args.bot).toBe("created");
+  expect(await call("grokbot_send", { botId: "created", message: "Hi" })).toMatchObject({ sent: true, botId: "created" });
+  expect(writes.filter(w => w[0] === "send")).toEqual([["send", "created", "Hi."]]);
 });
 
 test("voice send sends at once and opens the bot's chat pane with the message marked sent (it flies in)", async () => {
-  const r = await call("grokbot_send", { bot: "Piper", message: "Hello." });
+  const r = await call("grokbot_send", { botId: "p", message: "Hello." });
   expect(writes).toEqual([["send", "p", "Hello."]]);
   expect(r).toMatchObject({ sent: true, bot: "Piper", botId: "p", sentMessage: "Hello." });
   expect(cardData(r).args).toEqual({ open: { bot: "p" }, message: "Hello.", sent: true });
@@ -364,7 +322,7 @@ test("host string member edits are saved on an existing group before a card send
   expect(r.receipt).toBeUndefined();
 });
 test("voice send and group with no message still open (never error) and never write", async () => {
-  const send = await call("grokbot_send", { bot: "Piper" });
+  const send = await call("grokbot_send", { botId: "p" });
   expect(send).toMatchObject({ opened: true, sent: false, bot: "Piper", botId: "p" });
   const group = await call("grokbot_group", { members: ["p", "t"] });
   expect(group).toMatchObject({ opened: true, sent: false, newGroup: true, draft: "" });
@@ -436,16 +394,14 @@ test("a failed card send never marks sent and never returns a receipt", async ()
   expect(r.receipt).toBeUndefined();
 });
 
-test("a deleted bot is rejected before its thread opens, even with previously prepared card data", async () => {
-  const ready = await call("grokbot_prepare_message", { bot: "Piper", message: "Hi" });
+test("a deleted bot's stale id opens the bot list with the message, and never sends", async () => {
   agents = agents.filter(a => a.id !== "p");
-  const r = await call("grokbot_send", ready.args);
-  expect(r.isError).toBe(true);
+  const r = await call("grokbot_send", { botId: "p", message: "Hi" });
+  expect(r).toMatchObject({ opened: true, sent: false, needsBot: true });
+  expect(cardData(r).data.bots.map((b: any) => b.id)).not.toContain("p");
   expect(writes).toEqual([]);
 });
-test("duplicate names and deleted group members never send", async () => {
-  agents.push({ id: "p2", name: "Piper" });
-  expect((await call("grokbot_prepare_message", { bot: "Piper" })).isError).toBe(true);
+test("deleted group members never send", async () => {
   agents = agents.filter(a => a.id !== "p");
   expect((await call("grokbot_group", { group: "g", message: "Hello" })).isError).toBe(true);
   expect(writes).toEqual([]);
@@ -461,7 +417,7 @@ test("existing groups keep one member after removal; empty groups cannot send", 
 });
 test("script-like text and template-token text remain message data", async () => {
   const message = '</script><script>throw new Error("injected")</script> __VOICEOS_RFB__ $&.';
-  const r = await call("grokbot_send", { bot: "Piper", message });
+  const r = await call("grokbot_send", { botId: "p", message });
   expect(cardData(r).args.message).toBe(message);
   const scripts = [...r._voiceos_glance.blocks[0].html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
   expect(scripts).toHaveLength(1);
@@ -506,8 +462,7 @@ test("saved bot IDs retain conversation identity after a rename and name reuse",
   expect(thread).toMatchObject({ bot: "Piper Renamed", botId: "p" });
   expect(cardData(thread).args.open).toEqual({ bot: "p" });
   for (const tool of ["grokbot_send", "grokbot_card_send"]) {
-    const sent = await call(tool, { bot: "p", message: "Keep this conversation",
-      ...(tool === "grokbot_send" ? { requestText: "Tell Piper Renamed to keep this conversation" } : {}) });
+    const sent = await call(tool, { ...(tool === "grokbot_send" ? { botId: "p" } : { bot: "p" }), message: "Keep this conversation" });
     expect(sent).toMatchObject({ sent: true, bot: "Piper Renamed", botId: "p" });
   }
   expect(writes.map(write => write[1])).toEqual(["p", "p"]);
@@ -532,6 +487,16 @@ test("manifest advertises exactly the registered server tools", async () => {
   for (const name of ["grokbot_prepare_message", "grokbot_send", "grokbot_group", "grokbot_card_send"]) {
     expect(manifest.tools.find((t: any) => t.name === name).confirmation).toBeUndefined();
   }
+  // No intents, no transcript hook: the model picks a bot from the live list (VOS-1672).
+  expect(manifest.intents).toBeUndefined();
+  expect(Object.keys(manifest.hooks)).toEqual(["preToolUse"]);
+  expect(handlers.has("voiceos_hook_transcript")).toBe(false);
+  const send = manifest.tools.find((t: any) => t.name === "grokbot_send");
+  expect(Object.keys(send.inputSchema.properties).sort()).toEqual(["addressedAs", "botId", "files", "message", "task"]);
+  expect(send.inputSchema.required).toEqual([]);
+  const show = manifest.tools.find((t: any) => t.name === "grokbot_show");
+  expect(Object.keys(show.inputSchema.properties).sort()).toEqual(["bot"]);
+  expect(show.confirmation).toBeUndefined();
   const create = manifest.tools.find((t: any) => t.name === "grokbot_create");
   expect(create.confirmation.schemaVersion).toBe(1);
   expect(create.confirmation.root.type).toBe("widget");
@@ -623,12 +588,12 @@ test("reading a thread with show:true opens a group in group mode", async () => 
   const r = await call("grokbot_thread", { bot: "Study group", show: true });
   expect(cardData(r).args.open).toEqual({ group: "g" });
 });
-test("the send confirmation context stays small when recent replies are huge", async () => {
+test("the group confirmation context stays small when recent replies are huge", async () => {
   tail = [{ kind: "send-message", id: "big", message: { type: "text", content: "| a | b |\n|---|---|\n" + "| `x` | **y** |\n".repeat(3000) } }];
-  const r = await call("grokbot_prepare_message", { bot: "Piper", message: "Hi" });
+  const r = await call("grokbot_prepare_message", { group: "Study group" });
   expect(r.args.confirmationContext.length).toBeLessThan(16_000);
   // A deferred preview is its opening text; the confirmation has no loader.
-  const [row] = JSON.parse(r.args.confirmationContext).threads.p;
+  const [row] = JSON.parse(r.args.confirmationContext).threads.g;
   expect(row).toMatchObject({ id: "big", text: expect.stringMatching(/…$/) });
   expect(row.html).toBeUndefined();
   expect(row.deferred).toBeUndefined();
@@ -647,7 +612,7 @@ const PENDING: actual.TranscriptEntry[] = [
 ];
 test("confirmation rows never draw an empty bubble or a nameless orb", async () => {
   tail = PENDING;
-  for (const [args, key] of [[{ bot: "Theo", message: "Hall A" }, "t"], [{ group: "Study group", message: "Hi" }, "g"]] as const) {
+  for (const [args, key] of [[{ group: "Study group", message: "Hi" }, "g"]] as const) {
     const r = await call("grokbot_prepare_message", args);
     const rows = confirmRowsOf(r.args.confirmationContext, key);
     expect(rows.map(i => i.id)).toEqual(["ask", "note", "file", "shot", "perm", "fri"]);
@@ -664,21 +629,9 @@ test("confirmation rows never draw an empty bubble or a nameless orb", async () 
     expect(JSON.stringify(rows)).not.toContain("/Users/arav");
   }
 });
-test("a model-initiated send without preparation still shows the recipient's rows and whole roster", async () => {
-  tail = [...EARLIER, { kind: "message", role: "user", fromAgent: { id: "f", name: "Finch" }, content: "From Finch", id: "fri" }];
-  await handlers.get("grokbot_show")!({});
-  const hook = await handlers.get("voiceos_hook_pre_tool_use")!({ payload_json: JSON.stringify({
-    hookApiVersion: 1, event: "preToolUse", toolName: "grokbot_send", args: { bot: "Piper", message: "Hi" },
-  }) });
-  const { updatedArgs } = JSON.parse(hook.content[0].text);
-  expect(updatedArgs.recipientId).toBe("p");
-  const context = JSON.parse(updatedArgs.confirmationContext);
-  expect(context.bots.map((b: any) => b.id)).toEqual(["p", "f", "t"]);
-  expect(context.threads.p.map((i: any) => i.id)).toEqual(["old", "fri"]);
-});
 test("a group named like a bot does not stop a send to that bot", async () => {
   agents.push({ id: "g2", name: "Piper", isGroup: true, memberIds: ["f", "t"] });
-  const r = await call("grokbot_send", { bot: "Piper", message: "Hi." });
+  const r = await call("grokbot_send", { botId: "p", message: "Hi." });
   expect(r).toMatchObject({ sent: true, bot: "Piper" });
   expect(writes).toEqual([["send", "p", "Hi."]]);
 });
@@ -735,7 +688,7 @@ test("a spoken message is tidied before it goes out; typed card sends are sent a
   expect(tidySpoken("Done!")).toBe("Done!");
   // A long pasted task keeps its paragraphs; only spaces and blank-line runs shrink.
   expect(tidySpoken("  run  the radar.\r\n\n\n\nReply-review phase:  \n check replies ")).toBe("Run the radar.\n\nReply-review phase:\ncheck replies.");
-  const r = await call("grokbot_send", { bot: "Piper", message: "how's the screen test going" });
+  const r = await call("grokbot_send", { botId: "p", message: "how's the screen test going" });
   expect(writes).toEqual([["send", "p", "How's the screen test going?"]]);
   expect(cardData(r).args.message).toBe("How's the screen test going?");
   writes = [];
