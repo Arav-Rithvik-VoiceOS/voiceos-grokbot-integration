@@ -126,6 +126,9 @@ globalThis.fetch = (async (u, init) => {
       gatewayUrl: "https://" + remoteHost,
       gatewayToken: "fixture",
       forkVncBaseUrl: "https://fork.cursorvm.com",
+      networkToken: "",
+      gatewayPortToken: "gateway-pass",
+      forkVncPortToken: "fork-pass",
     },
   };
   if (method === "SendGrokBotUserMessage" && unknown)
@@ -320,9 +323,11 @@ test("gateway URLs are restricted, expired credentials ask for browser login, an
     "unknown gateway address",
   );
   remoteHost = "account.cursorvm.com";
-  expect((await browser.browserGateway(false)).vncForkBaseUrl).toContain(
-    "fork.cursorvm.com",
-  );
+  const route = await browser.browserGateway(false);
+  expect(route.vncForkBaseUrl).toContain("fork.cursorvm.com");
+  // Grok Bot 1.6.0 accounts: an empty network token and two port passes (VOS-1672).
+  expect(route.portToken).toBe("gateway-pass");
+  expect(route.forkPortToken).toBe("fork-pass");
   expired = true;
   await expect(client.listAgents()).rejects.toBeInstanceOf(
     browser.BrowserLoginRequired,

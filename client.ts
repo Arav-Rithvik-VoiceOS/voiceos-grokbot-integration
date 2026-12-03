@@ -128,6 +128,8 @@ interface GatewayCreds {
   baseUrl: string;
   token: string;
   networkToken?: string;
+  portToken?: string; // Grok Bot 1.6.0 accounts: gateway pass, sent as x-anyrun-port-token
+  forkPortToken?: string; // Grok Bot 1.6.0 accounts: pass for each bot's own desktop
   vncPrimaryUrl?: string; // noVNC viewer URL for the shared cloud computer (port 6080)
   vncForkBaseUrl?: string; // origin that serves every bot's OWN desktop (port 6081), token-addressed
   remembered?: boolean; // served from memory because the app removed its route file
@@ -592,6 +594,7 @@ const wakeHeaders = () => (isWaking() ? WAKE_HEADERS : {});
  * way the Grok Bot app does (its xR/fy helpers, verified 2026-09-12):
  *  - port 6080 → the shared computer: `vncProxy.primaryUrl` as-is.
  *  - port 6081 → this bot's OWN desktop: `${forkBaseUrl}/vnc.html?network_token=…&path=websockify?token=<N>&network_token=…`
+ *    (see forkDesktopUrls for the Grok Bot 1.6.0 port_token form).
  * Returns undefined when the URL is not one of those two shapes.
  */
 async function publicVncUrls(localUrl: string): Promise<{ viewerUrl: string; wsUrl: string } | undefined> {
@@ -606,16 +609,37 @@ async function publicVncUrls(localUrl: string): Promise<{ viewerUrl: string; wsU
     const path = u.searchParams.get("path") ?? "";
     const q = path.indexOf("?");
     const forkToken = q >= 0 ? new URLSearchParams(path.slice(q + 1)).get("token") : null;
-    const base = creds.vncForkBaseUrl;
-    const nt = creds.networkToken;
-    if (!forkToken || !base || !nt) return undefined;
-    const socketPath = `websockify?token=${forkToken}&network_token=${nt}&${VNC_RESUME}`;
-    return {
-      viewerUrl: `${base}/vnc.html?network_token=${nt}&${VNC_RESUME}&path=${encodeURIComponent(socketPath)}`,
-      wsUrl: `wss://${new URL(base).host}/${socketPath}`,
-    };
+    if (!forkToken || !creds.vncForkBaseUrl) return undefined;
+    return forkDesktopUrls(creds.vncForkBaseUrl, forkToken, creds);
   }
   return undefined;
+}
+
+/**
+ * One bot's own desktop on the fork proxy. Older accounts sign it with
+ * `network_token`. Grok Bot 1.6.0 accounts get an empty network token and a
+ * fork port pass instead; the proxy takes it as `port_token` in the address
+ * (checked live 2026-12-02: no pass is refused, port_token gets the desktop).
+ * The card's browser WebSocket can't send headers, so it must be in the address.
+ * Tokens go in raw, exactly as the old form and the live check sent them.
+ * Returns undefined when the account has neither pass.
+ */
+export function forkDesktopUrls(
+  base: string,
+  forkToken: string,
+  creds: Pick<GatewayCreds, "networkToken" | "forkPortToken">,
+): { viewerUrl: string; wsUrl: string } | undefined {
+  const pass = creds.networkToken
+    ? `network_token=${creds.networkToken}`
+    : creds.forkPortToken
+      ? `port_token=${creds.forkPortToken}`
+      : "";
+  if (!pass) return undefined;
+  const socketPath = `websockify?token=${forkToken}&${pass}&${VNC_RESUME}`;
+  return {
+    viewerUrl: `${base}/vnc.html?${pass}&${VNC_RESUME}&path=${encodeURIComponent(socketPath)}`,
+    wsUrl: `wss://${new URL(base).host}/${socketPath}`,
+  };
 }
 
 /**
@@ -690,6 +714,18 @@ export async function agentScreen(
 // ── The one funnel every gateway call goes through ───────────────────────────
 
 /**
+ * The passes every gateway request carries. Older accounts get a network token;
+ * Grok Bot 1.6.0 accounts get an empty network token and a port token instead,
+ * and the proxy answers 404 "could not be routed" without it (VOS-1672).
+ */
+export function gatewayPassHeaders(creds: GatewayCreds): Record<string, string> {
+  return {
+    ...(creds.networkToken ? { "x-anyrun-network-token": creds.networkToken } : {}),
+    ...(creds.portToken ? { "x-anyrun-port-token": creds.portToken } : {}),
+  };
+}
+
+/**
  * POST {baseUrl}/api/{command}. One funnel means timeouts, headers, token
  * refresh, and error classification are written once and can't drift between
  * tools. On a rejected token it clears the cache and retries ONCE with fresh
@@ -714,7 +750,7 @@ export async function gateway<T = unknown>(
       headers: {
         Authorization: `Bearer ${creds.token}`,
         "Content-Type": "application/json",
-        ...(creds.networkToken ? { "x-anyrun-network-token": creds.networkToken } : {}),
+        ...gatewayPassHeaders(creds),
         ...wakeHeaders(),
       },
       body: JSON.stringify(body),
@@ -785,7 +821,7 @@ function curlPost(
         "-X", "POST",
         "-H", `Authorization: Bearer ${creds.token}`,
         "-H", "Content-Type: application/json",
-        ...(creds.networkToken ? ["-H", `x-anyrun-network-token: ${creds.networkToken}`] : []),
+        ...Object.entries(gatewayPassHeaders(creds)).flatMap(([name, value]) => ["-H", `${name}: ${value}`]),
         ...Object.entries(wakeHeaders()).flatMap(([name, value]) => ["-H", `${name}: ${value}`]),
         "-d", JSON.stringify(body),
         `${creds.baseUrl}/api/${command}`,
