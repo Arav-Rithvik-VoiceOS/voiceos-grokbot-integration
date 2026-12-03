@@ -45,6 +45,9 @@ boot=function(data,args,mode){const d=data&&Array.isArray(data.bots)?data:DEMO.d
  // The voice message is used once: a reopened card must not put it back in the box or fly it in again.
  // args.sent = voice already sent it (it flies in below); otherwise it is a draft for the box.
  const k=gbKey(a.open),voice=!s.argsUsed&&k&&a.message?String(a.message):'';
+ // Ask before sending (VOS-1672): the drafted message's notch files. Grok Bot holds them; the card keeps
+ // only their ids and names, so a reopened notch still shows them until they are sent or removed.
+ if(!s.argsUsed&&k&&!a.sent&&Array.isArray(a.heldFiles)&&a.heldFiles.length)gbPut({held:{...(s.held||{}),[k]:a.heldFiles.slice(0,GB_FILES_MAX)}});
  // A send with no clear bot (VOS-1672): the roster opens, and the bot the user taps gets the message in its box.
  const pick=!s.argsUsed&&!a.open&&a.pick?String(a.pick):'';if(pick)gbPut({pick});
  if(voice&&!a.sent&&!lcDrafts.has(k)){lcDrafts.set(k,voice);gbSaveDrafts()}
@@ -145,7 +148,7 @@ const gbSize=n=>n<1024?n+' B':n<1048576?Math.round(n/1024)+' KB':(n/1048576).toF
 function gbDrawFiles(root){const box=$('#files',root),sb=$('.send',root),i=$('#msg',root);if(!box)return;
  box.hidden=!gbFiles.length;
  box.innerHTML=gbFiles.map((f,ix)=>'<span class="file'+(f.up?' up':'')+'" data-f="'+ix+'">'+(f.url?'<img src="'+f.url+'" alt="">':'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5"/></svg>')+'<span>'+esc(f.file.name)+'</span><small>'+(f.up?f.up:gbSize(f.file.size))+'</small>'+(f.up?'':'<button class="x" type="button" aria-label="Remove">×</button>')+'</span>').join('');
- $$('.file .x',box).forEach(x=>x.onclick=()=>{const ix=+x.parentNode.dataset.f;const [g]=gbFiles.splice(ix,1);if(g&&g.url)URL.revokeObjectURL(g.url);gbDrawFiles(root)});
+ $$('.file .x',box).forEach(x=>x.onclick=()=>{const ix=+x.parentNode.dataset.f;const [g]=gbFiles.splice(ix,1);if(g&&g.url)URL.revokeObjectURL(g.url);if(g&&g.held)gbDropHeld([g.held]);gbDrawFiles(root)});
  if(sb&&i)sb.disabled=gbFiles.some(f=>f.up)||(!i.value.trim()&&!gbFiles.length);report()}
 function gbAddFiles(root,list,p){const add=Array.from(list||[]);if(!add.length)return;
  const next=gbFiles.slice();
@@ -154,6 +157,17 @@ function gbAddFiles(root,list,p){const add=Array.from(list||[]);if(!add.length)r
   if(next.length>=GB_FILES_MAX){if(p)p.say('Attach up to '+GB_FILES_MAX+' files at a time.');break}
   next.push({file:f,url:gbKind(f)==='image'?URL.createObjectURL(f):'',up:''})}
  gbFiles=next;gbDrawFiles(root)}
+/* Ask before sending (VOS-1672): files attached in the notch for a drafted message. Grok Bot holds the
+   bytes on this computer; a chip here is only an id and a name, and Grok Bot uploads the file when the
+   user presses Send (grokbot_card_send heldFiles). */
+// Grok Bot's answer when it no longer holds them: heldFiles.ts HELD_FILES_GONE (a test keeps them equal).
+const GB_HELD_GONE='The attached files are no longer ready.';
+function gbShowHeld(root,id){const h=(gbGet().held||{})[id];if(!Array.isArray(h)||!h.length)return;
+ gbFiles=gbFiles.filter(f=>!f.held).concat(h.map(f=>({held:String(f.id),file:{name:String(f.name),size:+f.size||0},url:'',up:''})));
+ gbDrawFiles(root)}
+function gbDropHeld(ids){const all=gbGet().held||{},next={};
+ Object.entries(all).forEach(([k,v])=>{const keep=(v||[]).filter(f=>!ids.includes(String(f.id)));if(keep.length)next[k]=keep});
+ gbPut({held:next})}
 function gbClearFiles(root,sent){sent.forEach(f=>{if(f.url)URL.revokeObjectURL(f.url)});gbFiles=gbFiles.filter(f=>!sent.includes(f));gbDrawFiles(root)}
 const gbB64=file=>new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).replace(/^data:[^,]*,/,''));r.onerror=()=>no(new Error('Could not read '+file.name));r.readAsDataURL(file)});
 // The card can measure its local copy. Only Grok Bot knows when the remote upload finishes.
@@ -210,6 +224,7 @@ function lcMount(b){const c=$('#chat'),list=$('#msgs',c),hd=$('.hd',c),form=$('#
  const say=line();
  const p=lcPane={id,say,group:!!b.group};
  const draft=lcDrafts.get(id);if(draft){input.value=draft;sb.disabled=!draft.trim()}
+ gbShowHeld(c,id);
  input.addEventListener('input',()=>{lcDrafts.set(id,input.value);gbSaveDrafts()});
  // A send that was in flight when an earlier document went away is unconfirmed now.
  const items=((D.threads&&D.threads[id])||[]).map(i=>i&&i.local==='sending'&&!gbFlying.has(i.id)?{...i,local:'orphan'}:i);
@@ -266,20 +281,26 @@ function gbSend(p,v,files){files=files||[];const id=p.id,root=$('#chat'),names=f
  // Lock every selected chip before the first asynchronous file read. A second click cannot send it twice.
  files.forEach(f=>{f.up='Waiting…'});if(files.length)gbDrawFiles(root);
  let sending=false;
- const uploads=(async()=>{const out=[];for(const f of files)out.push(await gbUpload(root,f,id));return out})();
+ // Files Grok Bot already holds (a drafted voice message) are not uploaded from here: it sends them itself.
+ const held=files.filter(f=>f.held).map(f=>f.held);
+ const uploads=(async()=>{const out=[];for(const f of files)if(!f.held)out.push(await gbUpload(root,f,id));return out})();
  uploads.then(att=>{
   files.forEach(f=>{f.up='Sending…'});if(files.length)gbDrawFiles(root);
   sending=true;
-  return invoke('grokbot_card_send',{...(edit?{group:id,...edit}:{bot:id}),message:v,...(att.length?{attachments:att}:{})});
+  return invoke('grokbot_card_send',{...(edit?{group:id,...edit}:{bot:id}),message:v,...(att.length?{attachments:att}:{}),...(held.length?{heldFiles:held}:{})});
  }).then(r=>{let body=null;try{body=unpackResult(r)}catch(e){throw {status:'failed',error:e.message}}
    // Grok Bot never confirmed it either way (VOS-1672): it may have arrived, so it is not "Not sent".
    if(body&&body.deliveryUnknown)throw {status:'unknown'};
    if(!body||body.sent!==true)throw {status:'failed',error:(body&&body.message)||'The send was not confirmed.'};
-   if(files.length)gbClearFiles(root,files);gbLocal(id,localId,'sent');
+   if(files.length)gbClearFiles(root,files);if(held.length)gbDropHeld(held);gbLocal(id,localId,'sent');
    if(edit)gbSaved(id,body.members||edit.members,body.groupName||edit.groupName)})
   .catch(e=>{if(sending&&e&&e.status==='unknown'){
-    if(files.length)gbClearFiles(root,files);gbLocal(id,localId,'orphan');gbSay(id,'Check the chat before sending again.');return}
-   gbLocal(id,localId,null);gbGiveBack(id,v);files.forEach(f=>{f.up=''});gbDrawFiles(root);
+    if(files.length)gbClearFiles(root,files);if(held.length)gbDropHeld(held);gbLocal(id,localId,'orphan');gbSay(id,'Check the chat before sending again.');return}
+   gbLocal(id,localId,null);gbGiveBack(id,v);files.forEach(f=>{f.up=''});
+   // Grok Bot no longer holds them (expired or restarted): drop those chips, so the next send can go.
+   const why=String((e&&(e.error||e.message))||'');
+   if(held.length&&why.includes(GB_HELD_GONE)){gbClearFiles(root,files.filter(f=>f.held));gbDropHeld(held);gbDrawFiles(root);gbSay(id,why);return}
+   gbDrawFiles(root);
    gbSay(id,sending?'Not sent. Your message is back in the box.':'The upload did not finish. Your message was not sent.')})
   .finally(()=>gbFlying.delete(localId))}
 /* Voice already sent this message: it still leaves the box and flies into the orb, as a tap send does.

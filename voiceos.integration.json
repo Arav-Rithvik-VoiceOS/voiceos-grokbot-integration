@@ -50,6 +50,13 @@
   ],
   "preferences": [
     {
+      "name": "ASK_BEFORE_SENDING",
+      "title": "Ask before sending",
+      "description": "When you ask VoiceOS to message one bot, open the message in that bot's chat for you to review and send. Turn off to send right away.",
+      "type": "boolean",
+      "default": true
+    },
+    {
       "name": "SHOW_BOT_NOTIFICATIONS",
       "title": "Show notifications from bots",
       "description": "Show a notch pill when a bot replies or a scheduled task finishes.",
@@ -279,6 +286,14 @@
               ]
             },
             "description": "Files already uploaded with grokbot_card_upload: the path each returned and its name."
+          },
+          "heldFiles": {
+            "type": "array",
+            "maxItems": 4,
+            "items": {
+              "type": "string"
+            },
+            "description": "Files Grok Bot is holding for a drafted voice message: the ids the card was opened with."
           }
         },
         "required": []

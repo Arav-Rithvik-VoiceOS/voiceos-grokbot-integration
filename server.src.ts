@@ -15,6 +15,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { createHash } from "node:crypto";
 import { FILE_LIMIT, FILES_DESCRIPTION, checkAttachmentData, notchAttachments } from "./notchAttachments.ts";
+import { HeldFiles, type HeldFileInfo } from "./heldFiles.ts";
 import {
   IntegrationError,
   withoutWaking,
@@ -132,6 +133,18 @@ const ReminderResult = z.object({ notificationId: z.string().min(1) });
  */
 const notificationsEnabled = (): boolean =>
   /^(true|1|yes|on)$/i.test((process.env.SHOW_BOT_NOTIFICATIONS ?? "").trim());
+
+/**
+ * The "Ask before sending" toggle (manifest preference ASK_BEFORE_SENDING,
+ * default on, VOS-1672). On: a voice send to one bot opens that bot's chat
+ * with the message (and any notch files) in the box, and nothing is sent until
+ * the user presses Send. Only the user's setting decides this, never the model.
+ * Read at every send. Unlike notifications, unset means ON: a missing or
+ * unreadable value must never send without asking.
+ */
+const askBeforeSending = (): boolean =>
+  !/^(false|0|no|off)$/i.test((process.env.ASK_BEFORE_SENDING ?? "").trim());
+const heldFiles = new HeldFiles();
 
 /**
  * A bot's own "Notify on updates" switch in the Grok Bot app. Both switches must
@@ -680,12 +693,13 @@ async function rosterThreads(agents: Agent[], skip?: string) {
  * the opened conversation's longer page; `message` is its draft in the box, or
  * with `sent` the message voice already sent, which flies into the orb on open.
  * A new group (`members`) has no conversation yet: the card opens its
- * new-group pane, and the first send creates it. */
-async function conversationCard(agents: Agent[], open: ShowOpen, tail: { entries?: TranscriptEntry[]; nextBeforeSeq?: number } = {}, message = "", sent = false) {
+ * new-group pane, and the first send creates it. `heldFiles` are notch files
+ * Grok Bot holds for a drafted message: they show in the box by name. */
+async function conversationCard(agents: Agent[], open: ShowOpen, tail: { entries?: TranscriptEntry[]; nextBeforeSeq?: number } = {}, message = "", sent = false, heldFiles: HeldFileInfo[] = []) {
   const focus = "bot" in open ? open.bot : "group" in open ? open.group : undefined;
   const { recent, cursors } = await rosterThreads(agents, focus);
   if (focus) { recent[focus] = toCardThread(tail.entries ?? []); cursors[focus] = tail.nextBeforeSeq; }
-  return showCard(agents, undefined, recent, cursors, { open, message, sent }, await rosterPrefs());
+  return showCard(agents, undefined, recent, cursors, { open, message, sent, heldFiles }, await rosterPrefs());
 }
 const openOf = (bot: Agent): ShowOpen => (bot.isGroup ? { group: bot.id } : { bot: bot.id });
 
@@ -995,12 +1009,23 @@ server.registerTool("grokbot_prepare_message", {
 // Resolves the recipient by exact identity, sends once and starts the reply
 // watch. No receipt: the card that sent stays open and its live chat refreshes
 // to show the message and the reply.
-async function performSend(botRef: string, rawMessage: string | undefined, attachments: SentAttachment[] = []) {
+async function performSend(botRef: string, rawMessage: string | undefined, cardFiles: SentAttachment[] = [], heldIds: string[] = []) {
   const message = rawMessage?.trim() ?? "";
   const agents = await listAgents();
   const bot = resolveMessageRecipient(botRef, agents);
   // Files alone are a message too (the app sends an attachment with no text).
-  if (!message && !attachments.length) throw new IntegrationError("not_found", "What should I send?");
+  if (!message && !cardFiles.length && !heldIds.length) throw new IntegrationError("not_found", "What should I send?");
+  // A drafted voice message's notch files (Ask before sending): they leave this
+  // computer only now, on the user's tap, and only for the bot they were drafted for.
+  const attachments = heldIds.length
+    ? [...cardFiles, ...await uploadNotchFiles(bot.id, heldFiles.get(bot.id, heldIds))]
+    : cardFiles;
+  const sent = await sendDrafted(bot, message, attachments);
+  heldFiles.release(heldIds);
+  return sent;
+}
+
+async function sendDrafted(bot: Agent, message: string, attachments: SentAttachment[]) {
 
   // A group opened on the card: send as-is (member/name edits go through
   // performGroupSend, which the card uses for its group modes).
@@ -1035,11 +1060,13 @@ async function uploadNotchFiles(target: string, files: ReturnType<typeof notchAt
   return uploaded;
 }
 
-// ── WRITE: grokbot_send — voice sends at once, then opens the bot's chat ──
-// No confirmation card and no draft to approve: "Send a message to Piper"
-// sends, and the card opens on Piper's chat with the message flying from the
-// box into the orb, the same as a tap send. No `readOnlyHint` (it sends), and
-// no `confirmation`, so the host's ask switch defaults to "Don't ask".
+// ── WRITE: grokbot_send — drafts (Ask before sending) or sends, then opens the bot's chat ──
+// With "Ask before sending" on (the default), the card opens on Piper's chat
+// with the message and any notch files in the box, and nothing is sent until
+// the user presses Send. With it off, "Send a message to Piper" sends, and the
+// card opens with the message flying from the box into the orb, the same as a
+// tap send. No `readOnlyHint` (it can send), and no `confirmation`: the
+// setting above is the approval, so VoiceOS's own card never doubles it.
 // The model picks the bot from the live list in this tool's text (botList.ts)
 // and passes its exact id. The code checks only facts: the id must be one of
 // this account's individual bots in a roster read right now. Anything else
@@ -1079,9 +1106,20 @@ const sendTool = server.registerTool(
         return result({ opened: true, sent: false, bot: bot.name, botId: bot.id, message: `Opened ${bot.name}. Nothing was sent.` },
           await conversationCard(agents, { bot: bot.id }, tail));
       }
+      // Ask before sending (the user's setting, never the model's): open the
+      // bot's chat with the message and files in the box. Nothing leaves this
+      // computer until the user presses Send there (grokbot_card_send).
+      if (askBeforeSending()) {
+        const held = heldFiles.hold(bot.id, files);
+        return result(
+          { sent: false, drafted: true, bot: bot.name, botId: bot.id, draftMessage: text,
+            message: `I drafted the message to ${bot.name}. Please review it and press send. It has not been sent.` },
+          await conversationCard(agents, { bot: bot.id }, tail, text, false, held),
+        );
+      }
       await sendToBot(bot, text, tail, await uploadNotchFiles(bot.id, files));
       return result(
-        { sent: true, bot: bot.name, botId: bot.id, sentMessage: text, message: `Sent your message to ${bot.name}.` },
+        { sent: true, bot: bot.name, botId: bot.id, sentMessage: text, message: `I've sent your message to ${bot.name}.` },
         await conversationCard(agents, { bot: bot.id }, tail, text, true),
       );
     }),
@@ -1109,12 +1147,14 @@ server.registerTool(
       message: z.string().optional().describe("The text the user typed in the card."),
       attachments: z.array(z.object({ path: z.string(), name: z.string() })).optional()
         .describe("Files already uploaded with grokbot_card_upload: the path each returned and its name."),
+      heldFiles: z.array(z.string()).max(4).optional()
+        .describe("Files Grok Bot is holding for a drafted voice message: the ids the card was opened with."),
     },
   },
-  async (args: { bot?: string; group?: string; members?: string | string[]; groupName?: string; message?: string; attachments?: SentAttachment[] }) =>
+  async (args: { bot?: string; group?: string; members?: string | string[]; groupName?: string; message?: string; attachments?: SentAttachment[]; heldFiles?: string[] }) =>
     handle("grokbot_card_send", () =>
       args.bot !== undefined
-        ? performSend(args.bot, args.message, args.attachments ?? [])
+        ? performSend(args.bot, args.message, args.attachments ?? [], args.heldFiles ?? [])
         : performGroupSend(args)),
 );
 

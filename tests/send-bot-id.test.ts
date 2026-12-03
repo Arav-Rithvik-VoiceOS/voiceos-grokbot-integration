@@ -19,15 +19,16 @@ const BOTS: Bot[] = [
   { id: "crew", name: "Crew", isGroup: true, memberIds: ["scout", "jerome"] },
 ];
 
-function fakeGateway(roster: Bot[], sent: string[]) {
+function fakeGateway(roster: Bot[], sent: string[], uploads: string[], sentFiles: string[][]) {
   return Bun.serve({
     port: 0,
     async fetch(req) {
       const command = new URL(req.url).pathname.split("/").pop();
-      const body = (await req.json().catch(() => ({}))) as { agentId?: string };
+      const body = (await req.json().catch(() => ({}))) as { agentId?: string; filename?: string; attachmentNames?: string[] };
       if (command === "listAgents") return Response.json(roster);
       if (command === "getAgentTranscriptTail") return Response.json({ entries: [] });
-      if (command === "sendPrompt") { sent.push(String(body.agentId ?? "")); return Response.json({ accepted: true }); }
+      if (command === "sendPrompt") { sent.push(String(body.agentId ?? "")); sentFiles.push(body.attachmentNames ?? []); return Response.json({ accepted: true }); }
+      if (command === "uploadAttachment") { uploads.push(`${body.agentId}/${body.filename}`); return Response.json({ path: `/bot/${body.filename}` }); }
       return Response.json({});
     },
   });
@@ -52,22 +53,30 @@ function homeFor(port: number) {
 interface Session {
   roster: Bot[];
   sent: string[];
+  /** Files put on a bot's computer, as "botId/name". */
+  uploads: string[];
+  /** Each send's attached file names. */
+  sentFiles: string[][];
   call: (name: string, args: Record<string, unknown>, meta?: Record<string, unknown>) => Promise<string>;
   sendDescription: () => Promise<string>;
   listChanged: () => number;
 }
 
-/** One server process with a roster the test may change between calls. */
-async function session(run: (s: Session) => Promise<void>) {
+/** One server process with a roster the test may change between calls.
+ * `ask` is the user's "Ask before sending" setting; null = not set. Most
+ * tests here are about routing, so they send with Ask off. */
+async function session(run: (s: Session) => Promise<void>, ask: string | null = "false") {
   const roster = BOTS.map(b => ({ ...b }));
   const sent: string[] = [];
-  const gw = fakeGateway(roster, sent);
+  const uploads: string[] = [];
+  const sentFiles: string[][] = [];
+  const gw = fakeGateway(roster, sent, uploads, sentFiles);
   const { home, fakeSecurity } = homeFor(gw.port);
   // Desktop-app mode on the fake gateway: drop a browser sign-in scope that
   // another test file in the same `bun test` process may have set.
-  const { VOICEOS_GROKBOT_SESSION_SCOPE: _scope, ...env } = process.env;
+  const { VOICEOS_GROKBOT_SESSION_SCOPE: _scope, ASK_BEFORE_SENDING: _ask, ...env } = process.env;
   const child = spawn(process.execPath, [join(import.meta.dir, "../server.src.ts")], {
-    env: { ...env, HOME: home, LOCALAPPDATA: join(home, "Local"), GROKBOT_SECURITY_BIN: fakeSecurity },
+    env: { ...env, ...(ask === null ? {} : { ASK_BEFORE_SENDING: ask }), HOME: home, LOCALAPPDATA: join(home, "Local"), GROKBOT_SECURITY_BIN: fakeSecurity },
     stdio: ["pipe", "pipe", "ignore"],
   });
   let buf = "";
@@ -88,7 +97,7 @@ async function session(run: (s: Session) => Promise<void>) {
     await request("initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "t", version: "0" } });
     child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
     await run({
-      roster, sent,
+      roster, sent, uploads, sentFiles,
       call: async (name, args, meta) => JSON.stringify(await request("tools/call", { name, arguments: args, ...(meta ? { _meta: meta } : {}) })),
       sendDescription: async () => (await request("tools/list", {})).tools.find((t: { name: string }) => t.name === "grokbot_send").description,
       listChanged: () => buf.split("\n").filter((l) => l.includes("notifications/tools/list_changed")).length,
@@ -124,13 +133,67 @@ test("the send tool's text lists each bot's id, name, role and description, and 
   });
 }, 30000);
 
-test("an exact id of a current bot sends at once and opens its chat", async () => {
+test("Ask before sending off: an exact id of a current bot sends at once and opens its chat", async () => {
   await session(async ({ call, sent }) => {
     const text = await call("grokbot_send", { botId: "jerome", message: "The build is green." });
     expect(sent).toEqual(["jerome"]);
     expect(text).toContain('\\"sent\\":true');
+    expect(text).toContain("I've sent your message to Jerome.");
     expect(text).not.toContain("needsBot");
-  });
+  }, "false");
+}, 30000);
+
+// "Ask before sending" (VOS-1672): the user's setting, on by default.
+const NOTCH_FILE = { "com.voiceos/attachments": { attached_file_0: { name: "photo.png", base64: Buffer.from("png-bytes").toString("base64") } } };
+
+for (const ask of [null, "true", "", "garbage"]) {
+  test(`Ask before sending ${JSON.stringify(ask)}: the message waits in the bot's chat and nothing is sent`, async () => {
+    await session(async ({ call, sent }) => {
+      const text = await call("grokbot_send", { botId: "jerome", message: "The build is green." });
+      expect(sent).toEqual([]);
+      expect(text).toContain('\\"sent\\":false');
+      expect(text).toContain('\\"drafted\\":true');
+      expect(text).toContain("I drafted the message to Jerome. Please review it and press send. It has not been sent.");
+      // The model never reads "sent" for a draft.
+      expect(text).not.toContain("I've sent");
+      // The card opens on Jerome's chat with the message in the box.
+      expect(text).toContain("The build is green.");
+    }, ask);
+  }, 30000);
+}
+
+test("Ask on: notch files stay on this computer until the card's Send, then go once with the message", async () => {
+  await session(async ({ call, sent, uploads, sentFiles }) => {
+    const text = await call("grokbot_send", { botId: "jerome", message: "See this", files: ["attached_file_0"] }, NOTCH_FILE);
+    expect(sent).toEqual([]);
+    expect(uploads).toEqual([]);
+    const id = /held_[0-9a-f]{24}/.exec(text)?.[0];
+    expect(id).toBeDefined();
+    expect(text).toContain("photo.png");
+    // The tap on Send: Grok Bot uploads the held file and sends it with the message.
+    const sendText = await call("grokbot_card_send", { bot: "jerome", message: "See this", heldFiles: [id] });
+    expect(sendText).toContain('\\"sent\\":true');
+    expect(uploads).toEqual(["jerome/photo.png"]);
+    expect(sent).toEqual(["jerome"]);
+    expect(sentFiles).toEqual([["photo.png"]]);
+    // Sent files are dropped: a second tap cannot send them again.
+    const again = await call("grokbot_card_send", { bot: "jerome", message: "See this", heldFiles: [id] });
+    expect(again).toContain("The attached files are no longer ready.");
+    expect(sent).toEqual(["jerome"]);
+  }, null);
+}, 30000);
+
+test("Ask on: held files go only to the bot they were drafted for, and unknown ids send nothing", async () => {
+  await session(async ({ call, sent, uploads }) => {
+    const text = await call("grokbot_send", { botId: "jerome", message: "See this", files: ["attached_file_0"] }, NOTCH_FILE);
+    const id = /held_[0-9a-f]{24}/.exec(text)![0];
+    for (const args of [{ bot: "scout", heldFiles: [id] }, { bot: "jerome", heldFiles: ["held_000000000000000000000000"] }]) {
+      const out = await call("grokbot_card_send", { message: "See this", ...args });
+      expect(out).toContain("The attached files are no longer ready.");
+    }
+    expect(sent).toEqual([]);
+    expect(uploads).toEqual([]);
+  }, null);
 }, 30000);
 
 test("a missing, unknown, other-account or group id, or a name, opens the bot list with the message, and never sends", async () => {

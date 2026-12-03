@@ -104,6 +104,9 @@ const call = async (name: string, args: any, metadata?: Record<string, unknown>)
 const demoOf = (html: string) => JSON.parse(html.match(/const DEMO=(.*);/)![1]);
 const cardData = (r: any) => demoOf(r._voiceos_glance.blocks[0].html);
 beforeEach(() => {
+  // These tests are about who gets a send, so "Ask before sending" is off
+  // here; send-bot-id.test.ts covers the setting itself (VOS-1672).
+  process.env.ASK_BEFORE_SENDING = "false";
   agents = [...bots.map(a => ({ ...a })), { id: "g", name: "Study group", isGroup: true, memberIds: ["p", "f"] }];
   writes = []; rejectSend = false; unknownSend = false;
   rosterError = undefined; signedInState = undefined; connectedBefore = false; appOpens = 0; rosterReadWakes = [];
@@ -512,7 +515,10 @@ test("manifest advertises exactly the registered server tools", async () => {
   expect(cardSend.uiCallable).toBe(true);
   // Files alone are a send too, so nothing is required; `attachments` are paths grokbot_card_upload returned.
   expect(cardSend.inputSchema.required).toEqual([]);
-  expect(Object.keys(cardSend.inputSchema.properties).sort()).toEqual(["attachments", "bot", "group", "groupName", "members", "message"]);
+  // heldFiles: notch files Grok Bot holds for a drafted voice message (Ask before sending).
+  expect(Object.keys(cardSend.inputSchema.properties).sort()).toEqual(["attachments", "bot", "group", "groupName", "heldFiles", "members", "message"]);
+  // "Ask before sending" is the user's own setting, on by default.
+  expect(manifest.preferences.find((p: any) => p.name === "ASK_BEFORE_SENDING")).toMatchObject({ type: "boolean", default: true });
   const upload = manifest.tools.find((t: any) => t.name === "grokbot_card_upload");
   expect(upload.uiCallable).toBe(true);
   expect(upload.confirmation).toBeUndefined();

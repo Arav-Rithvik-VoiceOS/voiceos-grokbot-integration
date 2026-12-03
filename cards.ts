@@ -591,14 +591,16 @@ export function showCard(
   me?: string,
   threads: Record<string, CardItem[]> = {},
   nextBeforeSeqs: Record<string, number | undefined> = {},
-  open?: { open: ShowOpen; message?: string; sent?: boolean },
+  open?: { open: ShowOpen; message?: string; sent?: boolean; heldFiles?: { id: string; name: string; size: number }[] },
   prefs?: SidebarPrefs,
   /** A message waiting for the user to tap its bot on the roster (VOS-1672). */
   pick?: string,
 ) {
   const { card: roster, order } = rosterData(agents, prefs);
   const { bots, groups } = roster;
-  const args = open ? { open: open.open, ...(open.message ? { message: open.message, ...(open.sent ? { sent: true } : {}) } : {}) }
+  // heldFiles: a drafted voice message's notch files, which Grok Bot holds until the user sends.
+  const args = open ? { open: open.open, ...(open.message ? { message: open.message, ...(open.sent ? { sent: true } : {}) } : {}),
+    ...(open.heldFiles?.length ? { heldFiles: open.heldFiles } : {}) }
     : pick ? { pick } : {};
   const focus = open ? ("bot" in open.open ? open.open.bot : "group" in open.open ? open.open.group : undefined) : undefined;
   const avatars = avatarMap(agents, focus);
