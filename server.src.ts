@@ -57,30 +57,20 @@ import { ReplyNotices, shortBotName } from "./replyNotices.ts";
 import { RFB_B64 } from "./assets.generated.ts";
 import { guideCard, reconnectCard, showCard, rosterData, orbIcon, type ShowOpen, toBot, toThread, confirmationRows, confirmationContext, type ConfirmRow, GROK_COLOR_IDS, GROK_SHAPE_IDS, normalizeColorId, normalizeShapeId } from "./cards.ts";
 
-import { PREPARE_DESCRIPTION, SEND_MODEL_DESCRIPTION, SEND_BOT_ID_DESCRIPTION, SEND_ADDRESSED_AS_DESCRIPTION, SEND_TASK_DESCRIPTION, UNSURE_BOT_ID, FILES_NEED_BOT, MESSAGE_NEEDS_BOT, CARD_SEND_DESCRIPTION, GROUP_DESCRIPTION, CONTEXT_DESCRIPTION, resolveMessageRecipient, tidySpoken, resolveMessageGroup, threadForModel, THREAD_DESCRIPTION, type MessageArgs } from "./messaging.ts";
+import { PREPARE_DESCRIPTION, SEND_MODEL_DESCRIPTION, GET_BOTS_TOOL, GET_BOTS_DESCRIPTION, LIST_DESCRIPTION, SEND_BOT_ID_DESCRIPTION, SEND_ADDRESSED_AS_DESCRIPTION, SEND_TASK_DESCRIPTION, UNSURE_BOT_ID, FILES_NEED_BOT, MESSAGE_NEEDS_BOT, CARD_SEND_DESCRIPTION, GROUP_DESCRIPTION, CONTEXT_DESCRIPTION, resolveMessageRecipient, tidySpoken, resolveMessageGroup, threadForModel, THREAD_DESCRIPTION, type MessageArgs } from "./messaging.ts";
 import { acknowledgeChat, conversationSnapshot, conversationImage, conversationEntry, performConversationAction } from "./conversationService.ts";
 import { needsAttention, toCardThread, type CardItem } from "./conversation.ts";
-import { BotListRouting } from "./botList.ts";
+import { botsForModel } from "./botList.ts";
 import { RosterCache, registerToolHooks } from "./toolHooks.ts";
 
 const server = new McpServer({ name: TOOLKIT, version: "1.0.0" });
 /** The last roster, for the preToolUse hook (toolHooks.ts). */
 const rosterCache = new RosterCache(() => listAgents());
-/** Every roster read goes to the gateway; none is served from a cache. Each
- * result also refreshes the bot list in grokbot_send's text, so the model sees
- * the account's bots as of the last read. Signed out empties that list. */
+/** Every roster read goes to the gateway; none is served from a cache. */
 async function listAgents(): Promise<Agent[]> {
-  try {
-    const agents = await readAgents();
-    rosterCache.note(agents);
-    // botList is created right after grokbot_send is registered, before any
-    // tool or host request can run, so it always exists here.
-    botList.noteRoster(agents);
-    return agents;
-  } catch (error) {
-    botList.noteError(error);
-    throw error;
-  }
+  const agents = await readAgents();
+  rosterCache.note(agents);
+  return agents;
 }
 /** The sidebar's pins, sections and Main Bot, as the Grok Bot app orders its
  * roster. Local files plus one quick gateway read, so it is memoized briefly:
@@ -214,20 +204,10 @@ server.server.oninitialized = () =>
   }).catch((error) => log("Grok Bot vault setup failed:", error));
 
 // The trusted Settings window starts login through this private host request.
-// When the answer shows a new sign-in state (signed in, signed out), the bot
-// list in grokbot_send's text is read again at once, not in 5 minutes.
-let accountState: string | undefined;
 server.server.setRequestHandler(z.object({
   method: z.literal("voiceos/grokbot/account"),
   params: z.object({ action: z.enum(["status", "connect", "disconnect"]) }),
-}), async ({ params }) => {
-  const answer = await browserAccount(params.action);
-  if (answer.state !== accountState) {
-    accountState = answer.state;
-    void botList.refresh();
-  }
-  return answer;
-});
+}), async ({ params }) => browserAccount(params.action));
 
 // ── Reminder buttons ──────────────────────────────────────────────────────────
 //
@@ -774,16 +754,34 @@ async function rosterResult(agents: Agent[]) {
 // The list_bots intent's own tool. The host's fast path never matched "Show my
 // bots" while list_bots and show_bot shared grokbot_show; view_screen, the one
 // intent with a tool to itself, did. Same roster card as grokbot_show with no bot.
+// It is for the USER to see their bots. The model's own lookup before a send
+// is get_grokbots (below), which shows nothing (VOS-1672).
 server.registerTool(
   "grokbot_list",
   {
     title: "List bots",
-    description:
-      "List every Grok Bot teammate and group chat on one card. Use when the user asks to see their bots or what bots they have.",
+    description: LIST_DESCRIPTION,
     inputSchema: {},
     annotations: { readOnlyHint: true },
   },
   async () => handle("grokbot_list", async () => rosterResult(await listAgents())),
+);
+
+// ── READ: get_grokbots — the bot list for grokbot_send, no card ─────────────
+// grokbot_send's description says to call this first. It returns each bot's
+// id, name, role and description as data, so the model can pass an exact
+// botId. It opens nothing: showing bots to the user is grokbot_list. Only the
+// turns that message a bot pay for this list, and grokbot_send still checks
+// the id against a fresh roster (VOS-1672).
+server.registerTool(
+  GET_BOTS_TOOL,
+  {
+    title: "Find bot for message",
+    description: GET_BOTS_DESCRIPTION,
+    inputSchema: {},
+    annotations: { readOnlyHint: true },
+  },
+  async () => handle(GET_BOTS_TOOL, async () => result(botsForModel(await listAgents()))),
 );
 
 // ── READ: grokbot_help ───────────────────────────────────────────────────────
@@ -1067,16 +1065,15 @@ async function uploadNotchFiles(target: string, files: ReturnType<typeof notchAt
 // card opens with the message flying from the box into the orb, the same as a
 // tap send. No `readOnlyHint` (it can send), and no `confirmation`: the
 // setting above is the approval, so VoiceOS's own card never doubles it.
-// The model picks the bot from the live list in this tool's text (botList.ts)
-// and passes its exact id. The code checks only facts: the id must be one of
+// The model picks the bot from get_grokbots's result (botList.ts) and passes
+// its exact id. The code checks only facts: the id must be one of
 // this account's individual bots in a roster read right now. Anything else
 // (no id, an unknown, stale or other account's id, a group) opens the bot list
 // with the message in the box and sends nothing (VOS-1672).
-const sendTool = server.registerTool(
+server.registerTool(
   "grokbot_send",
   {
     title: "Message a bot",
-    // botList (below) appends the live bot list to this text at once.
     description: SEND_MODEL_DESCRIPTION,
     inputSchema: {
       addressedAs: z.string().optional().describe(SEND_ADDRESSED_AS_DESCRIPTION),
@@ -1091,7 +1088,7 @@ const sendTool = server.registerTool(
   },
   async (args: { addressedAs?: string; task?: string; botId?: string; message?: string; files?: string[] }, extra) =>
     handle("grokbot_send", async () => {
-      // A fresh read of the signed-in account's roster, never the listed text.
+      // A fresh read of the signed-in account's roster, never get_grokbots's answer.
       const agents = await listAgents();
       const botId = args.botId?.trim();
       // "unsure" (or no id) is the model saying it does not know which bot.
@@ -1124,10 +1121,6 @@ const sendTool = server.registerTool(
       );
     }),
 );
-
-/** grokbot_send's live bot list (botList.ts). Background reads never wake a
- * parked computer: a parked read keeps the last list. */
-const botList = new BotListRouting(sendTool, SEND_MODEL_DESCRIPTION, () => withoutWaking(() => listAgents()), error => log("Bot list refresh failed:", error));
 
 // ── WRITE: grokbot_card_send — the card composer's send, NO host confirmation ──
 // The one tool that sends. The manifest entry has no `confirmation` block, so
@@ -1594,7 +1587,6 @@ let exiting = false;
 function exitOnHostGone(reason: string): void {
   if (exiting) return;
   exiting = true;
-  botList.stop();
   log(`${reason}; exiting`);
   process.exit(0);
 }
@@ -1602,7 +1594,6 @@ process.stdin.once("end", () => exitOnHostGone("stdin ended"));
 process.stdin.once("close", () => exitOnHostGone("stdin closed"));
 server.server.onclose = () => exitOnHostGone("MCP transport closed");
 
-botList.start();
 log("server started, awaiting MCP requests on stdio");
 
 // Background: ping when a scheduled task (automation) finishes. Fire-and-forget;

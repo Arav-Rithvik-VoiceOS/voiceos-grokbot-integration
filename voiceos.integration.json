@@ -102,7 +102,18 @@
       "name": "grokbot_list",
       "title": "List bots",
       "hidePermissionToggle": true,
-      "description": "List every Grok Bot teammate and group chat on one card. Use when the user asks to see their bots or what bots they have.",
+      "description": "Show the user every Grok Bot teammate and group chat on one card in the notch. Use when the user asks to see, list, or know what bots or group chats they have. Never call it as a step before messaging a bot: to choose a bot for grokbot_send, use get_grokbots, which shows nothing.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "visibility": "agent"
+    },
+    {
+      "name": "get_grokbots",
+      "title": "Find bot for message",
+      "hidePermissionToggle": true,
+      "description": "Internal step for grokbot_send only. Returns the signed-in account's bots as data (id, name, role, description) so you can choose grokbot_send's botId. Use when the user asks to send, tell, ask, or give a task to one bot: call this first, then call grokbot_send. It shows nothing to the user. Never use it when the user asks to see, list, or know about their bots: use grokbot_list for that. Not for group messages.",
       "inputSchema": {
         "type": "object",
         "properties": {}

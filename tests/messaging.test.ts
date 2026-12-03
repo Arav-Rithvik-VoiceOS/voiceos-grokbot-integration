@@ -92,8 +92,8 @@ mock.module("../client.ts", () => ({
 }));
 // server.ts is the published bundle (client.ts inlined), so mocks never reach it.
 await import("../server.src.ts");
-// grokbot_send takes the exact botId the model copied from its tool text
-// (botList.ts); nothing prepares or pins it first (VOS-1672).
+// grokbot_send takes the exact botId the model copied from get_grokbots's
+// result (botList.ts); nothing prepares or pins it first (VOS-1672).
 const call = async (name: string, args: any, metadata?: Record<string, unknown>) => {
   try {
     const handler = handlers.get(name)! as (args: any, extra: any) => Promise<any>;

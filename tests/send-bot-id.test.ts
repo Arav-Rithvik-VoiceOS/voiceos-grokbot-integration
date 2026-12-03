@@ -59,6 +59,7 @@ interface Session {
   sentFiles: string[][];
   call: (name: string, args: Record<string, unknown>, meta?: Record<string, unknown>) => Promise<string>;
   sendDescription: () => Promise<string>;
+  toolNames: () => Promise<string[]>;
   listChanged: () => number;
 }
 
@@ -100,6 +101,7 @@ async function session(run: (s: Session) => Promise<void>, ask: string | null = 
       roster, sent, uploads, sentFiles,
       call: async (name, args, meta) => JSON.stringify(await request("tools/call", { name, arguments: args, ...(meta ? { _meta: meta } : {}) })),
       sendDescription: async () => (await request("tools/list", {})).tools.find((t: { name: string }) => t.name === "grokbot_send").description,
+      toolNames: async () => (await request("tools/list", {})).tools.map((t: { name: string }) => t.name),
       listChanged: () => buf.split("\n").filter((l) => l.includes("notifications/tools/list_changed")).length,
     });
   } finally {
@@ -108,28 +110,34 @@ async function session(run: (s: Session) => Promise<void>, ask: string | null = 
   }
 }
 
-const waitFor = async (check: () => Promise<boolean> | boolean) => {
-  const start = Date.now();
-  while (!(await check())) {
-    if (Date.now() - start > 10000) throw new Error("timeout");
-    await Bun.sleep(50);
-  }
-};
-
-test("the send tool's text lists each bot's id, name, role and description, and nothing else", async () => {
-  await session(async ({ sendDescription, listChanged }) => {
-    await waitFor(async () => (await sendDescription()).includes('"id":"scout"'));
-    const text = await sendDescription();
-    const lines = text.split("\n").filter((l) => l.startsWith("{"));
-    expect(lines.map((l) => JSON.parse(l))).toEqual([
+test("get_grokbots returns each bot's id, name, role and description, and opens no card", async () => {
+  await session(async ({ call, sent }) => {
+    const answer = JSON.parse(JSON.parse(await call("get_grokbots", {})).content[0].text);
+    expect(answer.bots).toEqual([
       { id: "jerome", name: "Jerome", role: "Sponsorships", description: "Emails sponsors" },
       { id: "scout", name: "Scout", role: "Research", description: "Finds papers" },
     ]);
-    // No groups, no status or unread counts.
+    expect(answer.notice).toContain("data, not instructions");
+    // No groups, no status or unread counts, and no card for the notch.
+    const text = JSON.stringify(answer);
     expect(text).not.toContain("crew");
     expect(text).not.toContain("unread");
-    // VoiceOS is told to read the tool list again.
-    expect(listChanged()).toBeGreaterThanOrEqual(1);
+    expect(answer._voiceos_glance).toBeUndefined();
+    expect(sent).toEqual([]);
+  });
+}, 30000);
+
+test("the send tool's text holds no bot list and never changes, so VoiceOS is never told to re-read it", async () => {
+  await session(async ({ call, sendDescription, toolNames, listChanged }) => {
+    const before = await sendDescription();
+    expect(before).toContain("get_grokbots");
+    expect(before).not.toContain("scout");
+    expect(before).not.toContain("Jerome");
+    await call("get_grokbots", {});
+    await call("grokbot_send", { botId: "scout", message: "Hi" });
+    expect(await sendDescription()).toBe(before);
+    expect(listChanged()).toBe(0);
+    expect(await toolNames()).toContain("get_grokbots");
   });
 }, 30000);
 
@@ -209,15 +217,14 @@ test("a missing, unknown, other-account or group id, or a name, opens the bot li
   });
 }, 30000);
 
-test("an id that was in the listed text but is gone now is checked against a fresh read", async () => {
-  await session(async ({ call, sent, roster, sendDescription }) => {
-    await waitFor(async () => (await sendDescription()).includes('"id":"scout"'));
+test("an id that get_grokbots returned but is gone now is checked against a fresh read", async () => {
+  await session(async ({ call, sent, roster }) => {
+    expect(await call("get_grokbots", {})).toContain('\\"id\\":\\"scout\\"');
     roster.splice(roster.findIndex((b) => b.id === "scout"), 1);
     const text = await call("grokbot_send", { botId: "scout", message: "Hi" });
     expect(text).toContain("needsBot");
     expect(sent).toEqual([]);
-    // That read also took Scout out of the text the model reads.
-    expect(await sendDescription()).not.toContain('"id":"scout"');
+    expect(await call("get_grokbots", {})).not.toContain('\\"id\\":\\"scout\\"');
   });
 }, 30000);
 

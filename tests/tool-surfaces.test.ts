@@ -1,6 +1,6 @@
 import { expect, mock, test } from "bun:test";
 import manifest from "../voiceos.integration.json";
-import { SEND_DESCRIPTION, SEND_MODEL_DESCRIPTION } from "../messaging.ts";
+import { GET_BOTS_DESCRIPTION, LIST_DESCRIPTION, SEND_DESCRIPTION, SEND_MODEL_DESCRIPTION } from "../messaging.ts";
 
 // The user reads the manifest's short text. The model reads the longer routing
 // text the server registers on each MCP tool. Capture what the server registers.
@@ -50,7 +50,25 @@ test("the model still gets routing text from the server for every user-visible t
 });
 
 test("agent-only tools keep their full routing text in the manifest", () => {
-  for (const name of ["grokbot_list", "grokbot_help", "grokbot_notifications", "grokbot_thread", "grokbot_prepare_message", "grokbot_group"]) {
+  for (const name of ["grokbot_list", "get_grokbots", "grokbot_help", "grokbot_notifications", "grokbot_thread", "grokbot_prepare_message", "grokbot_group"]) {
     expect(tools.find(t => t.name === name)!.description).toMatch(/Use when|Use for|Use FIRST|Use AFTER/);
   }
+});
+
+// VOS-1672: get_grokbots is the model's own lookup before grokbot_send and
+// shows nothing; grokbot_list is the card the user asks for. Each text names
+// the other, so the model never swaps them.
+test("get_grokbots and grokbot_list each say when to use the other", () => {
+  expect(tools.find(t => t.name === "get_grokbots")?.visibility).toBe("agent");
+  expect(configs.get("get_grokbots")!.description).toBe(GET_BOTS_DESCRIPTION);
+  expect(configs.get("grokbot_list")!.description).toBe(LIST_DESCRIPTION);
+  expect(tools.find(t => t.name === "get_grokbots")!.description).toBe(GET_BOTS_DESCRIPTION);
+  expect(tools.find(t => t.name === "grokbot_list")!.description).toBe(LIST_DESCRIPTION);
+  expect(GET_BOTS_DESCRIPTION).toContain("grokbot_send only");
+  expect(GET_BOTS_DESCRIPTION).toContain("shows nothing to the user");
+  expect(GET_BOTS_DESCRIPTION).toContain("use grokbot_list for that");
+  expect(LIST_DESCRIPTION).toContain("Never call it as a step before messaging a bot");
+  expect(LIST_DESCRIPTION).toContain("get_grokbots");
+  expect(SEND_MODEL_DESCRIPTION).toContain("First call get_grokbots");
+  expect(SEND_MODEL_DESCRIPTION).not.toContain("grokbot_list");
 });
