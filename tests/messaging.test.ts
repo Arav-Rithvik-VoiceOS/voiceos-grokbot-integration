@@ -245,6 +245,20 @@ test("an exact id opens the right bot even when two bots share its name (VOS-167
   expect(cardData(await call("grokbot_show", { bot: "j2" })).args.open).toEqual({ bot: "j2" });
   expect((await call("grokbot_thread", { bot: "j2" })).botId).toBe("j2");
 });
+test("a group edit from the card saves at once, by exact id, with no send (VOS-1672)", async () => {
+  const renamed = await call("grokbot_card_group_edit", { group: "g", name: "  Homework crew " });
+  expect(renamed).toMatchObject({ ok: true, group: "g", name: "Homework crew", members: ["p", "f"] });
+  const moved = await call("grokbot_card_group_edit", { group: "g", members: ["p", "t", "t"] });
+  expect(moved).toMatchObject({ ok: true, members: ["p", "t"] });
+  // Nothing changed: no write.
+  await call("grokbot_card_group_edit", { group: "g", members: ["t", "p"], name: "Homework crew" });
+  expect(writes).toEqual([["name", "g", "Homework crew"], ["members", "g", ["p", "t"]]]);
+  // Refused: a name or a bot instead of an id, an unknown member, no members, an empty name.
+  for (const args of [{ group: "Homework crew", name: "X" }, { group: "p", name: "X" }, { group: "g", members: ["Piper"] }, { group: "g", members: ["g"] }, { group: "g", members: [] }, { group: "g", name: "  " }]) {
+    expect(await call("grokbot_card_group_edit", args)).toMatchObject({ ok: false });
+  }
+  expect(writes).toHaveLength(2);
+});
 test("creation reports pending registration without inventing a roster entry", async () => {
   publishCreated = false;
   const r = await call("grokbot_create", { name: "James", description: "Help" });

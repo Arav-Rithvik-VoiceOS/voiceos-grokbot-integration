@@ -533,6 +533,37 @@
       "visibility": "agent"
     },
     {
+      "name": "grokbot_card_group_edit",
+      "title": "Edit a group from the bot card",
+      "description": "Internal — called only by the Grok Bot card's group header, never by voice. Saves the group's members or name that the user changed.",
+      "hidePermissionToggle": true,
+      "uiCallable": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group": {
+            "type": "string"
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 20
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 80
+          }
+        },
+        "required": [
+          "group"
+        ]
+      },
+      "visibility": "agent"
+    },
+    {
       "name": "grokbot_card_entry",
       "title": "Load complete conversation message",
       "hidePermissionToggle": true,

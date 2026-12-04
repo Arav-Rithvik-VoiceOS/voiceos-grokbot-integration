@@ -170,6 +170,29 @@ export function rosterEntryById(id: string | undefined, agents: Agent[], allowGr
   throw new IntegrationError("not_found", `Which ${allowGroups ? "bot or group" : "bot"} do you mean? Ask the user, then pass its exact id from get_grokbots.`);
 }
 
+/** A group edit from the card (VOS-1672): saved the moment the user changes
+ * it, no send needed. Exact ids only: the group must be a group on the roster
+ * now, every member a bot on it, at least one member kept, and a name of 1 to
+ * 80 characters. Returns only what changed. */
+export function checkGroupEdit(args: { group: string; members?: string[]; name?: string }, agents: Agent[]) {
+  const group = agents.find(a => a.id === args.group && a.isGroup);
+  if (!group) throw new IntegrationError("not_found", "This group is no longer in Grok Bot.");
+  let members: string[] | undefined;
+  if (args.members !== undefined) {
+    members = [...new Set(args.members)];
+    if (!members.length) throw new IntegrationError("not_found", "Keep at least one bot in the group.");
+    if (members.some(id => !agents.some(a => a.id === id && !a.isGroup))) throw new IntegrationError("not_found", "One of those bots is no longer in Grok Bot.");
+    if (sameSet(members, group.memberIds ?? [])) members = undefined;
+  }
+  let name: string | undefined;
+  if (args.name !== undefined) {
+    name = args.name.trim();
+    if (!name || name.length > 80) throw new IntegrationError("not_found", "A group name needs 1 to 80 characters.");
+    if (name === group.name) name = undefined;
+  }
+  return { group, members, name };
+}
+
 /** What grokbot_send answers when two or more groups have exactly the bots
  * named: nothing is sent, and the model asks the user which group. */
 export function whichGroupQuestion(groups: Agent[]): string {

@@ -56,7 +56,7 @@ import { ReplyNotices, shortBotName } from "./replyNotices.ts";
 import { RFB_B64 } from "./assets.generated.ts";
 import { guideCard, reconnectCard, showCard, rosterData, orbIcon, type ShowOpen, toBot, toThread, GROK_COLOR_IDS, GROK_SHAPE_IDS, normalizeColorId, normalizeShapeId } from "./cards.ts";
 
-import { ID_FIRST, ID_PARAM_DESCRIPTION, rosterEntryById, SEND_MODEL_DESCRIPTION, GET_BOTS_TOOL, GET_BOTS_DESCRIPTION, LIST_DESCRIPTION, SEND_RECIPIENT_IDS_DESCRIPTION, SEND_NEW_GROUP_DESCRIPTION, SEND_GROUP_NAME_DESCRIPTION, SEND_MESSAGE_DESCRIPTION, SEND_ADDRESSED_AS_DESCRIPTION, SEND_TASK_DESCRIPTION, FILES_NEED_BOT, MESSAGE_NEEDS_BOT, CARD_SEND_DESCRIPTION, resolveMessageRecipient, tidySpoken, resolveMessageGroup, pickRecipients, whichGroupQuestion, threadForModel, THREAD_DESCRIPTION, type MessageArgs } from "./messaging.ts";
+import { checkGroupEdit, ID_FIRST, ID_PARAM_DESCRIPTION, rosterEntryById, SEND_MODEL_DESCRIPTION, GET_BOTS_TOOL, GET_BOTS_DESCRIPTION, LIST_DESCRIPTION, SEND_RECIPIENT_IDS_DESCRIPTION, SEND_NEW_GROUP_DESCRIPTION, SEND_GROUP_NAME_DESCRIPTION, SEND_MESSAGE_DESCRIPTION, SEND_ADDRESSED_AS_DESCRIPTION, SEND_TASK_DESCRIPTION, FILES_NEED_BOT, MESSAGE_NEEDS_BOT, CARD_SEND_DESCRIPTION, resolveMessageRecipient, tidySpoken, resolveMessageGroup, pickRecipients, whichGroupQuestion, threadForModel, THREAD_DESCRIPTION, type MessageArgs } from "./messaging.ts";
 import { acknowledgeChat, conversationSnapshot, conversationImage, conversationEntry, performConversationAction } from "./conversationService.ts";
 import { needsAttention, toCardThread, type CardItem } from "./conversation.ts";
 import { botsForModel } from "./botList.ts";
@@ -916,6 +916,20 @@ server.registerTool("grokbot_card_action", {
   description: "Internal — only invoke from a user's click on a Grok Bot card. Never select or dismiss an answer on the user's behalf. Handles the exact selected options or opens Grok Bot's native authentication and approval flow.",
   inputSchema: { bot: z.string(), entryId: z.string().optional(), action: z.enum(["answer", "dismiss", "open"]), values: z.array(z.string()).optional(), custom: z.string().max(12000).optional() },
 }, (args: { bot: string; entryId?: string; action: "answer" | "dismiss" | "open"; values?: string[]; custom?: string }) => cardRequest("grokbot_card_action", () => performConversationAction(args)));
+
+// ── WRITE: grokbot_card_group_edit — a group's members or name, from the card ──
+// The user's own tap or typed name in the group's header saves at once (VOS-1672):
+// no send needed. Card-only (the host blocks grokbot_card_* from voice), exact ids.
+server.registerTool("grokbot_card_group_edit", {
+  title: "Edit a group from the bot card",
+  description: "Internal — called only by the Grok Bot card's group header, never by voice. Saves the group's members or name that the user changed.",
+  inputSchema: { group: z.string(), members: z.array(z.string()).min(1).max(20).optional(), name: z.string().max(80).optional() },
+}, (args: { group: string; members?: string[]; name?: string }) => cardRequest("grokbot_card_group_edit", async () => {
+  const { group, members, name } = checkGroupEdit(args, await listAgents());
+  if (members) await setGroupMembers(group.id, members);
+  if (name) await renameGroup(group, name);
+  return { ok: true, group: group.id, members: members ?? group.memberIds ?? [], name: name ?? group.name };
+}));
 
 // ── READ: grokbot_thread ─────────────────────────────────────────────────────
 server.registerTool(

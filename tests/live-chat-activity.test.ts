@@ -69,14 +69,6 @@ test("a send shows the row at once, and it waits for the reply even before Grok 
   chat.destroy();
 });
 
-test("group chats never show a working row", async () => {
-  const { chat, row } = mountChat({ id: "room", isGroup: true });
-  snapshot = { bots: [{ id: "room", status: "working" }], groups: [], thread: [] };
-  chat.addLocal("hello all");
-  await chat.refresh();
-  expect(row()).toBeNull();
-  chat.destroy();
-});
 
 test("times show only at the start, after a 15-minute gap, or on a new day", async () => {
   const at = (min: number) => Date.now() - min * 60_000;
@@ -91,5 +83,32 @@ test("times show only at the start, after a 15-minute gap, or on a new day", asy
   expect(shown[3]).toBeUndefined();
   for (const t of [shown[0], shown[2]]) expect(t).toMatch(/^(Today|Yesterday) \d{1,2}:\d{2}/);
   expect(seenTimes.some((t) => t === "now" || /^\d+m$/.test(String(t)))).toBe(false);
+  chat.destroy();
+});
+
+test("a group shows the working row with the face of the member who is working (VOS-1672)", async () => {
+  const list = win.document.createElement("div");
+  win.document.body.append(list);
+  let members = ["scout", "piper"];
+  const bridge = { canInvoke: true, count: 0, refreshes: 0, onReady: () => () => {}, call: async () => JSON.parse(JSON.stringify(snapshot)) };
+  const chat = LiveChat.mount({
+    bridge, list: list as any, target: { id: "g", isGroup: true, members: () => members }, items: [],
+    renderItem: (m: any) => '<div class="bubble">' + m.text + "</div>",
+    renderActivity: (s: string, t: string, who: string) => '<span class="lc-act-t">' + who + ": " + (t || s) + "</span>",
+  });
+  const row = () => list.querySelector(".lc-act");
+  snapshot = { bots: [{ id: "scout", status: "idle" }, { id: "piper", status: "working", activity: "Reading the doc" }], groups: [], thread: [{ id: "m1", from: "me", text: "plan it", timestampMs: Date.now() }] };
+  await chat.refresh();
+  expect(row()?.textContent).toBe("piper: Reading the doc");
+  // Another member starts typing: its face, on the same single row.
+  snapshot.bots = [{ id: "scout", status: "thinking" }, { id: "piper", status: "idle" }];
+  await chat.refresh();
+  expect(list.querySelectorAll(".lc-act")).toHaveLength(1);
+  expect(row()?.textContent).toBe("scout: typing");
+  // A bot that is not in the group never shows.
+  snapshot.bots = [{ id: "scout", status: "idle" }, { id: "piper", status: "idle" }, { id: "other", status: "working" }];
+  members = ["scout", "piper"];
+  await chat.refresh();
+  expect(row()?.classList.contains("lc-act-out")).toBe(true);
   chat.destroy();
 });

@@ -86,18 +86,24 @@ const LiveChat=(()=>{
   // The bot's working row under the last message, like the Grok Bot app: its face
   // and what it is doing ("Finding today's date", "Typing…"), gone once it replies.
   const actRow=el('div','lc-act');actRow.setAttribute('role','status');actRow.setAttribute('aria-live','polite');
-  let actOn='',actText=null,actOut=0,expectUntil=0,sentAt=0;
-  function setAct(state,text){if(T.isGroup||!o.renderActivity)return;text=text||'';
+  let actOn='',actText=null,actWho=null,actOut=0,expectUntil=0,sentAt=0;
+  // A group's members: a function, so a member the user just added counts at once.
+  const members=()=>{const m=typeof T.members==='function'?T.members():T.members;return Array.isArray(m)?m:[]};
+  function setAct(state,text,who){if(!o.renderActivity)return;text=text||'';who=who||(T.isGroup?members()[0]:bot);
    if(!state){if(!actOn)return;actOn='';actText=null;actRow.classList.add('lc-act-out');clearTimeout(actOut);actOut=setTimeout(()=>{if(!actOn){actRow.remove();actRow.classList.remove('lc-act-out');rep()}},280);return}
    clearTimeout(actOut);actRow.classList.remove('lc-act-out');
-   if(!actOn){try{actRow.innerHTML=o.renderActivity(state,text)||''}catch(_){actRow.innerHTML=''}actOn=state;actText=text;draw();return}
-   if(state===actOn&&text===actText)return;actOn=state;actText=text;
+   if(!actOn){try{actRow.innerHTML=o.renderActivity(state,text,who)||''}catch(_){actRow.innerHTML=''}actOn=state;actText=text;actWho=who;draw();return}
+   if(state===actOn&&text===actText&&who===actWho)return;
+   // Another member took over: its own face, not the last one's.
+   if(who!==actWho){actWho=who;actOn=state;actText=text;try{actRow.innerHTML=o.renderActivity(state,text,who)||''}catch(_){}rep();return}
+   actOn=state;actText=text;
    try{o.updateActivity?o.updateActivity(actRow,state,text):(actRow.innerHTML=o.renderActivity(state,text)||'')}catch(_){}rep()}
   // Working until Grok Bot says otherwise; right after a send, until the reply lands.
-  function actFrom(b,fresh){const row=(b.bots||[]).find(r=>r.id===bot),st=row&&row.status;
+  function actFrom(b,fresh){const ids=T.isGroup?members():[bot],rows=(b.bots||[]).filter(r=>ids.includes(r.id)),
+    row=rows.find(r=>r.status==='thinking')||rows.find(r=>r.status==='working'),st=row&&row.status,who=row&&row.id;
    if(sentAt&&fresh.some(i=>i.from!=='me'&&typeof i.sys!=='string'&&+i.timestampMs>=sentAt-2e3))expectUntil=0;
-   if(st==='thinking')return setAct('typing','');
-   if(st==='working')return setAct('working',typeof row.activity==='string'?row.activity:'');
+   if(st==='thinking')return setAct('typing','',who);
+   if(st==='working')return setAct('working',typeof row.activity==='string'?row.activity:'',who);
    setAct(Date.now()<expectUntil?'working':'','')}
   let pc=null;
   if(o.header&&!T.isGroup){pc=el('button','lc-pc');pc.title='View screen';pc.setAttribute('aria-label','View screen');pc.innerHTML=PC;

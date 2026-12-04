@@ -302,10 +302,10 @@ const scenarios: Scenario[] = [
     hint: "The line sits above the sign-in request (50 min ago). Back and reopen Piper: the line is gone. Close + reopen the notch: the line is gone (the saved pane drops it)." },
   { slug: "voice-group", title: "Voice → group chat", theme: "dark", invoke: true, html: htmlOf(voiceGroup), glance: cards.glanceChars(voiceGroup), initArgs: {},
     blurb: "What \"Message the Study group…\" opens: the group's chat pane on the roster card.",
-    hint: "Groups get live refresh and older messages, but NO + button and NO Open computer button. Tap the avatars to edit members; tap the name to rename. Edits save on the next send." },
+    hint: "Groups get live refresh and older messages, but NO + button and NO Open computer button. Tap the avatars to edit members; tap the name to rename. Each edit saves at once (grokbot_card_group_edit in the log), no send needed." },
   { slug: "voice-group-edit", title: "Voice → edit a group", theme: "dark", invoke: true, html: htmlOf(voiceGroupEdit), glance: cards.glanceChars(voiceGroupEdit), initArgs: {},
-    blurb: "What \"Add Jasper to the Study group, drop Theo, rename it Study crew…\" opens: the group's chat pane with those edits pending.",
-    hint: "The header shows the new members and name, and the status line says they save on send. Send: the log shows one grokbot_card_send with group + members + groupName; the roster behind it updates." },
+    blurb: "A saved pane from an older build that still carries pending group edits. Voice no longer edits groups (VOS-1672), so they are dropped.",
+    hint: "The header shows the group as Grok Bot has it, not the old pending edits. Nothing saves until you tap or rename." },
   { slug: "voice-new-group", title: "Voice → new group", theme: "dark", invoke: true, html: htmlOf(voiceNewGroup), glance: cards.glanceChars(voiceNewGroup), initArgs: {},
     blurb: "What \"Message Piper and Jasper…\" opens when no such group exists: the new-group pane. Tap the avatars to pick bots, name it, and the first send creates the group.",
     hint: "After the first send the pane turns into the new group's live chat, and the roster behind it lists the group." },
@@ -374,7 +374,7 @@ const FX = JSON.parse(document.getElementById('fx').textContent);
 const $ = s => document.querySelector(s);
 const frame = $('#card'), logEl = $('#log'), countsEl = $('#counts'), metaEl = $('#meta');
 const UI_CALLABLE = new Set(FX.uiCallable);
-const CARD_REQUEST = new Set(['grokbot_card_snapshot', 'grokbot_card_seen', 'grokbot_card_entry', 'grokbot_card_image', 'grokbot_card_action']);
+const CARD_REQUEST = new Set(['grokbot_card_snapshot', 'grokbot_card_seen', 'grokbot_card_entry', 'grokbot_card_image', 'grokbot_card_action', 'grokbot_card_group_edit']);
 const clone = v => JSON.parse(JSON.stringify(v));
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -600,6 +600,24 @@ const HANDLERS = {
     item.answer = answerOf(item.choice, a.values || [], a.custom || '');
     item.state = 'resolved';
     return { ok: true, state: 'resolved' };
+  },
+  // A group edit saves at once from the header (VOS-1672).
+  grokbot_card_group_edit(a) {
+    const g = FX.groups.find(x => x.id === a.group);
+    if (!g) throw new Error('This group is no longer in Grok Bot.');
+    if (a.members !== undefined) {
+      if (!a.members.length) throw new Error('Keep at least one bot in the group.');
+      g.members = [...new Set(a.members)];
+      if (S.targets[g.id]) S.targets[g.id].members = g.members;
+    }
+    if (a.name !== undefined) {
+      const n = String(a.name).trim();
+      if (!n) throw new Error('A group name needs 1 to 80 characters.');
+      g.name = n;
+      if (S.targets[g.id]) S.targets[g.id].name = n;
+    }
+    log('mock', 'saved ' + g.name + ': ' + g.members.join(', '), 'dim');
+    return { ok: true, group: g.id, members: g.members, name: g.name };
   },
   grokbot_open_computer_window(a) {
     const b = botNamed(a.bot);
