@@ -50,7 +50,8 @@ __VOICEOS_SHAPES__
 /* The orb slot: the orb plus its badges (the Main Bot star .mb, the working light .live), which the clip-path
    must not cut. Badge classes must never be a shape id (star, heart, …): those are classes on the orb itself. */
 .orb{position:relative;flex:none;display:inline-block;width:36px;height:36px}
-.orb.big{width:56px;height:56px}.orb.small{width:24px;height:24px}.orb.mini{width:20px;height:20px}.orb.tiny{width:18px;height:18px}
+.orb.big{width:56px;height:56px}
+.gorb .gm{position:absolute;width:62%;height:62%}.gorb.n1 .gm{inset:0;width:100%;height:100%}.gorb.n2 .gm:nth-child(1),.gorb.n3 .gm:nth-child(1){left:0;top:0}.gorb.n2 .gm:nth-child(2){right:0;bottom:0}.gorb.n3 .gm{width:54%;height:54%}.gorb.n3 .gm:nth-child(1){left:23%}.gorb.n3 .gm:nth-child(2){left:0;bottom:0}.gorb.n3 .gm:nth-child(3){right:0;bottom:0}.gorb .more{display:grid;place-items:center;border-radius:50%;background:var(--fill-3);color:var(--ink-1);font-size:10px;font-weight:600}.orb.big.gorb .more{font-size:14px}.orb.small{width:24px;height:24px}.orb.mini{width:20px;height:20px}.orb.tiny{width:18px;height:18px}
 .orb.mini .mb,.orb.small .mb,.orb.tiny .mb{width:11px;height:11px;right:-3px;bottom:-3px;box-shadow:0 0 0 1.5px var(--fill-1)}.orb.mini .mb svg,.orb.small .mb svg,.orb.tiny .mb svg{width:7px;height:7px}
 .orb.mini .live,.orb.small .live,.orb.tiny .live{width:7px;height:7px;left:-2px;bottom:-2px;box-shadow:0 0 0 1.5px var(--fill-1)}
 /* The Main Bot star: the app's amber badge with a white star (sampled from the 0.78 sidebar). */
@@ -144,6 +145,10 @@ const av=(b,cls='')=>{const img=avImg(b);return '<span class="av '+(b.shape||'bl
 /* The orb in its slot, with the app's badges: the Main Bot star and the working light. */
 const dotCls=b=>({working:'on',thinking:'on',waiting:'warn',blocked:'bad'}[b.status]||'');
 const orb=(b,cls='')=>{const d=dotCls(b);return '<span class="orb '+cls+'">'+av(b,cls)+(b.shape==='pumpkin'&&!avImg(b)?'<i class="stem"></i>':'')+(b.main?'<span class="mb" title="Main Bot">'+STAR+'</span>':'')+(d?'<span class="live '+d+'"></span>':'')+'</span>'};
+/* A group shows its members' orbs (VOS-1672): up to three, or two and +N. Its own orb is only a
+   fallback for a group whose members are not on the roster, since a group made from VoiceOS has no
+   color or shape of its own (an id-derived one looked random). */
+const groupOrb=(g,cls='')=>{const ms=(g.members||[]).map(id=>(D&&D.bots||[]).find(b=>b.id===id)).filter(Boolean);if(!ms.length)return orb(g,cls);const shown=ms.slice(0,ms.length>3?2:3),more=ms.length-shown.length,d=dotCls(g);return '<span class="orb gorb n'+(shown.length+(more?1:0))+' '+cls+'">'+shown.map(b=>av(b,'gm')).join('')+(more?'<span class="gm more">+'+more+'</span>':'')+(d?'<span class="live '+d+'"></span>':'')+'</span>'};
 /* Text on a bot-colored surface: the app writes white on its deep colors and ink on the light ones. */
 const inkOn=hex=>{const m=/^#([0-9a-f]{6})$/i.exec(hex||'');if(!m)return '#fff';const n=parseInt(m[1],16),r=n>>16,g=n>>8&255,b=n&255;return (r*299+g*587+b*114)/1000>170?'#111':'#fff'};
 addEventListener('error',e=>{const t=e.target;if(!t||!t.classList||!t.classList.contains('pic'))return;const s=t.getAttribute('src');if(D&&D.avatars)for(const k in D.avatars)if(D.avatars[k]===s)delete D.avatars[k];const a=t.parentNode;if(a&&a.classList)a.classList.remove('photo');t.remove()},true);
@@ -267,8 +272,8 @@ function swapTo(receipt){
 let D;const folded=new Set();
 function rows(d){const list=(d.bots||[]).slice();(d.groups||[]).slice().sort((a,b)=>(a.ix??1e9)-(b.ix??1e9)).forEach(g=>list.splice(Math.min(typeof g.ix==='number'?g.ix:list.length,list.length),0,g));return list}
 const isGroup=x=>Array.isArray(x.members);
-const rowOf=x=>'<button class="row" data-'+(isGroup(x)?'group':'bot')+'="'+esc(x.id)+'">'+orb(x)+'<div class="grow" style="min-width:0"><div class="t2">'+esc(x.name)+'</div><div class="task">'+esc(isGroup(x)?x.last:x.task)+'</div></div>'+(x.unread?'<span class="udot" aria-label="Unread"></span>':'')+'</button>';
-const tileOf=x=>'<button class="tile" data-'+(isGroup(x)?'group':'bot')+'="'+esc(x.id)+'">'+orb(x,'big')+'<span class="nm">'+esc(x.name)+'</span>'+(x.unread?'<span class="udot" aria-label="Unread"></span>':'')+'</button>';
+const rowOf=x=>'<button class="row" data-'+(isGroup(x)?'group':'bot')+'="'+esc(x.id)+'">'+(isGroup(x)?groupOrb(x):orb(x))+'<div class="grow" style="min-width:0"><div class="t2">'+esc(x.name)+'</div><div class="task">'+esc(isGroup(x)?x.last:x.task)+'</div></div>'+(x.unread?'<span class="udot" aria-label="Unread"></span>':'')+'</button>';
+const tileOf=x=>'<button class="tile" data-'+(isGroup(x)?'group':'bot')+'="'+esc(x.id)+'">'+(isGroup(x)?groupOrb(x,'big'):orb(x,'big'))+'<span class="nm">'+esc(x.name)+'</span>'+(x.unread?'<span class="udot" aria-label="Unread"></span>':'')+'</button>';
 function render(d){D=d;const all=rows(d),byId=new Map(all.map(x=>[x.id,x]));
  const pinned=(d.pinned||[]).map(id=>byId.get(id)).filter(Boolean),pinnedIds=new Set(pinned.map(x=>x.id));
  let body='';

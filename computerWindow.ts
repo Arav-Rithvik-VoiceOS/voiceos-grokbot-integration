@@ -35,9 +35,11 @@ export function validateDesktopWebSocketUrl(raw: string): string {
     return v.length === 1 && Boolean(v[0]);
   };
   const none = (name: string) => !url.searchParams.has(name);
-  // Two signed shapes exist: a bot's own box (fork proxy, token + network_token)
-  // and the shared computer (primary proxy, one port_token). Exactly one, never mixed.
+  // Signed shapes: a bot's own box (fork proxy, token + network_token, or
+  // token + port_token on Grok Bot 1.6.0 accounts, VOS-1672) and the shared
+  // computer (primary proxy, one port_token). Exactly one, never mixed.
   const forkSigned = one("token") && one("network_token") && none("port_token");
+  const forkPortSigned = one("token") && one("port_token") && none("network_token");
   const primarySigned = one("port_token") && none("token") && none("network_token");
   if (
     url.protocol !== "wss:" ||
@@ -46,7 +48,7 @@ export function validateDesktopWebSocketUrl(raw: string): string {
     (url.port !== "" && url.port !== "443") ||
     url.pathname !== "/websockify" ||
     Boolean(url.hash) ||
-    !(forkSigned || primarySigned)
+    !(forkSigned || forkPortSigned || primarySigned)
   ) {
     return fail();
   }

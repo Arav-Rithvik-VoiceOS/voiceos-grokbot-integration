@@ -50,6 +50,13 @@
   ],
   "preferences": [
     {
+      "name": "ASK_BEFORE_SENDING",
+      "title": "Ask before sending",
+      "description": "When you ask VoiceOS to message one bot, open the message in that bot's chat for you to review and send. Turn off to send right away.",
+      "type": "boolean",
+      "default": true
+    },
+    {
       "name": "SHOW_BOT_NOTIFICATIONS",
       "title": "Show notifications from bots",
       "description": "Show a notch pill when a bot replies or a scheduled task finishes.",
@@ -68,7 +75,7 @@
         "properties": {
           "bot": {
             "type": "string",
-            "description": "The bot's name as the user said it, e.g. 'Piper'."
+            "description": "The exact id from get_grokbots, copied as it is. Never a name. Use \"unsure\" if no bot clearly fits."
           }
         },
         "required": [
@@ -86,7 +93,7 @@
         "properties": {
           "bot": {
             "type": "string",
-            "description": "A bot's name as the user said it, e.g. 'Piper'. Omit to list every bot."
+            "description": "The exact id from get_grokbots, copied as it is. Never a name. Use \"unsure\" if no bot clearly fits. Omit to list every bot."
           }
         }
       }
@@ -95,7 +102,18 @@
       "name": "grokbot_list",
       "title": "List bots",
       "hidePermissionToggle": true,
-      "description": "List every Grok Bot teammate and group chat on one card. Use when the user asks to see their bots or what bots they have.",
+      "description": "Show the user every Grok Bot teammate and group chat on one card in the notch. Use when the user asks to see, list, or know what bots or group chats they have. Never call it as a step before messaging a bot: to choose recipients for grokbot_send, use get_grokbots, which shows nothing.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "visibility": "agent"
+    },
+    {
+      "name": "get_grokbots",
+      "title": "Find bot for message",
+      "hidePermissionToggle": true,
+      "description": "Internal step before any Grok Bot tool that needs a bot or group id: grokbot_send, grokbot_show, grokbot_thread and view_bot_desktop_live. Returns the signed-in account's bots (id, name, role, description) and group chats (id, name, memberIds) as data so you can pass their exact ids. Use when the user asks to send, tell, ask, or give a task to one bot, several bots, or a group, or names or means one bot or group to show, read, or watch: call this first, then call that tool. It shows nothing to the user. Never use it when the user asks to see, list, or know about their bots or groups: use grokbot_list for that.",
       "inputSchema": {
         "type": "object",
         "properties": {}
@@ -126,13 +144,13 @@
       "name": "grokbot_thread",
       "title": "Read a bot's messages",
       "hidePermissionToggle": true,
-      "description": "Read what one Grok Bot teammate said, found, or did. Use for ANY question about a bot's messages or results: what it said, summarize its work, answer a question from it, or draft something from it. Returns the message text in `thread`; read it and do what the user asked in your own words. Never use this only to open or show a chat: for \"open my Grok Bot\" or \"open Jarvis's chat\" use grokbot_show, which opens the card in the notch. Set show only when the user asks to see the conversation along with a question about it. Accounts a bot needs (Gmail, Google Calendar, Slack, …) cannot be connected by voice or in VoiceOS: tell the user to press \"Open in Grok Bot\" on that request in the bot's card, or open the bot's chat in the Grok Bot app, and connect it there.",
+      "description": "Read what one Grok Bot teammate said, found, or did. First call get_grokbots, then pass the exact id of the bot the user means. Use for ANY question about a bot's messages or results: what it said, summarize its work, answer a question from it, or draft something from it. Returns the message text in `thread`; read it and do what the user asked in your own words. Never use this only to open or show a chat: for \"open my Grok Bot\" or \"open Jarvis's chat\" use grokbot_show, which opens the card in the notch. Set show only when the user asks to see the conversation along with a question about it. Accounts a bot needs (Gmail, Google Calendar, Slack, …) cannot be connected by voice or in VoiceOS: tell the user to press \"Open in Grok Bot\" on that request in the bot's card, or open the bot's chat in the Grok Bot app, and connect it there.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "bot": {
             "type": "string",
-            "description": "The bot's name as the user said it."
+            "description": "The exact id from get_grokbots, copied as it is. Never a name. Use \"unsure\" if no bot clearly fits."
           },
           "limit": {
             "type": "number",
@@ -150,84 +168,43 @@
       "visibility": "agent"
     },
     {
-      "name": "grokbot_prepare_message",
-      "title": "Check message recipients",
-      "hidePermissionToggle": true,
-      "description": "Use FIRST to verify the recipient of a group send or a send with no named bot against the live roster. Pass a name exactly as spoken, or a short task/topic for routing an unnamed request. Respect the recipient returned by this tool. If it asks which bot, ask the user and stop. This tool does not send anything.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "bot": {
-            "type": "string",
-            "description": "One bot's name as the user said it, or a known ID. Omit for groups."
-          },
-          "group": {
-            "type": "string",
-            "description": "An existing group's name as the user said it, or its ID."
-          },
-          "members": {
-            "anyOf": [
-              {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "description": "Group members as the user said them, or their IDs."
-          },
-          "groupName": {
-            "type": "string",
-            "description": "A new group name, composed as the user would type it."
-          },
-          "requestText": {
-            "type": "string",
-            "description": "Current user request supplied by VoiceOS."
-          },
-          "task": {
-            "type": "string",
-            "description": "Task or project context for a request with no named recipient."
-          }
-        },
-        "required": []
-      },
-      "visibility": "agent"
-    },
-    {
       "name": "grokbot_send",
       "title": "Message a bot",
       "hidePermissionToggle": true,
       "uiCallable": true,
-      "description": "Ask or tell one of your bots something. Its chat opens so you can keep talking.",
+      "description": "Message one of your bots or a group. Its chat opens so you can keep talking.",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "confirmationContext": {
+          "addressedAs": {
             "type": "string",
-            "description": "Internal: copy confirmationContext unchanged from the successful grokbot_prepare_message result, if present. Never compose it yourself."
-          },
-          "bot": {
-            "type": "string",
-            "description": "The bot's name as spoken or the exact ID from preparation. Only a bot the user named. For an unnamed task omit the bot: VoiceOS opens the bot list so the user picks one. Never pick a bot by role or use the main bot. Ask which bot when an explicit name is ambiguous."
-          },
-          "message": {
-            "type": "string",
-            "description": "The message or task, written TO the bot the way the user would type it: meaning kept, lead-in verbs like 'tell Piper to' dropped, reported speech made direct ('ask Piper how the test is going' → 'How's the test going?'). Send a long task whole, with its line breaks."
-          },
-          "recipientId": {
-            "type": "string",
-            "description": "Internal: recipient ID pinned by the preparation hook. Never compose or change this value."
-          },
-          "requestText": {
-            "type": "string",
-            "description": "Current user request supplied by VoiceOS."
+            "description": "Fill this first. Break down the request: who is the user asking to RECEIVE this message (one bot, one group, or several bots together), and how do you know? A recipient may be named, implied by a follow-up or the conversation, or the one bot or group whose role, description or members clearly fit the task. Say which. A name that only appears inside the task (e.g. \"draft a message to Jerome\") is part of the task, not the recipient. If the user only says something general like \"Grok Bot\" or \"my bot\", say that no recipient is chosen."
           },
           "task": {
             "type": "string",
-            "description": "Task or project context for a request with no named recipient."
+            "description": "Fill this second. What the user wants the recipients to do, in a few words. Names mentioned inside the task (e.g. \"draft a message to Jerome\") belong here, not in addressedAs."
+          },
+          "recipientIds": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20,
+            "items": {
+              "type": "string"
+            },
+            "description": "Fill this third. Exact ids from get_grokbots, copied as they are, of the recipients your breakdown in addressedAs points to: one bot id, one group id, or two or more bot ids. Never mix a group id with bot ids. If the breakdown does not point to clear recipients, set [\"unsure\"]. Never a name or a guess."
+          },
+          "newGroup": {
+            "type": "boolean",
+            "description": "True only when the user asks for a new group. It needs two or more bot ids, and the group is created only when the user presses Send in the chat. Omit otherwise."
+          },
+          "groupName": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "Only with newGroup: the new group's name, only if the user said one. Omit to name it after its bots."
+          },
+          "message": {
+            "type": "string",
+            "description": "The message or task, written TO the recipients the way the user would type it: meaning kept, lead-in verbs like 'tell Piper to' dropped, reported speech made direct ('ask Piper how the test is going' → 'How's the test going?')."
           },
           "files": {
             "type": "array",
@@ -247,7 +224,7 @@
       "title": "Send from the bot card",
       "hidePermissionToggle": true,
       "uiCallable": true,
-      "description": "Internal — called only by the Grok Bot card's message box, never by voice. Do not call this tool; for a spoken request use grokbot_send or grokbot_group.",
+      "description": "Internal — called only by the Grok Bot card's message box, never by voice. Do not call this tool; for a spoken request use grokbot_send.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -299,6 +276,18 @@
               ]
             },
             "description": "Files already uploaded with grokbot_card_upload: the path each returned and its name."
+          },
+          "heldFiles": {
+            "type": "array",
+            "maxItems": 4,
+            "items": {
+              "type": "string"
+            },
+            "description": "Files Grok Bot is holding for a drafted voice message: the ids the card was opened with."
+          },
+          "newGroup": {
+            "type": "boolean",
+            "description": "New-group pane that voice opened with newGroup: always create a new group."
           }
         },
         "required": []
@@ -432,125 +421,6 @@
       }
     },
     {
-      "name": "grokbot_notifications",
-      "title": "Bot notifications",
-      "hidePermissionToggle": true,
-      "description": "Turn one Grok Bot's notifications on or off (the bot's \"Notify on updates\" switch in the Grok Bot app). Off means no notch ping when that bot replies or finishes a scheduled task. Use when the user asks to mute, silence, unmute, or turn on/off notifications for a bot. Not for all bots at once: that is the \"Show notifications from bots\" setting in Grok Bot's VoiceOS settings.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "bot": {
-            "type": "string",
-            "description": "The bot's name as the user said it."
-          },
-          "enabled": {
-            "type": "boolean",
-            "description": "true to turn the bot's notifications on, false to turn them off."
-          }
-        },
-        "required": [
-          "bot",
-          "enabled"
-        ]
-      },
-      "confirmation": {
-        "schemaVersion": 1,
-        "root": {
-          "type": "card",
-          "title": "Bot notifications",
-          "children": [
-            {
-              "type": "text",
-              "text": "Pings in the notch when this bot replies or finishes a scheduled task.",
-              "variant": "body",
-              "maxLines": 3
-            },
-            {
-              "type": "textField",
-              "bind": "{{bot}}",
-              "label": "Bot",
-              "required": true
-            },
-            {
-              "type": "toggle",
-              "bind": "{{enabled}}",
-              "label": "Notifications"
-            }
-          ],
-          "footer": [
-            {
-              "type": "actions",
-              "items": [
-                {
-                  "label": "Cancel",
-                  "role": "cancel"
-                },
-                {
-                  "label": "Save",
-                  "role": "confirm",
-                  "color": "accent"
-                }
-              ]
-            }
-          ]
-        }
-      },
-      "visibility": "agent"
-    },
-    {
-      "name": "grokbot_group",
-      "title": "Message a group chat",
-      "hidePermissionToggle": true,
-      "uiCallable": true,
-      "description": "Send the user's message to a Grok Bot group chat right away (an existing group, or a new one created from two or more named bots), then open that group's live chat. Use when the user asks to message several bots or a group. Spoken member or name changes are saved before it sends. Without a message, or with fewer than two bots for a new group, it only opens the group pane. Use AFTER grokbot_prepare_message succeeds for this request, copying its returned args including resolved group/member IDs, and adding the message. Never call after a missing or ambiguous recipient lookup.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "confirmationContext": {
-            "type": "string",
-            "description": "Internal: copy confirmationContext unchanged from the successful grokbot_prepare_message result, if present. Never compose it yourself."
-          },
-          "group": {
-            "type": "string",
-            "description": "An existing group's name as the user said it, or its exact id from a card. Omit for a new group."
-          },
-          "members": {
-            "anyOf": [
-              {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "description": "Bots to include, as names the user said or exact ids. Omit to use an existing group's members, or to choose members in the card."
-          },
-          "groupName": {
-            "type": "string",
-            "description": "The new or edited group name, composed as the user would type it. Omit to preserve an existing name; leave empty to name a new group in the card."
-          },
-          "message": {
-            "type": "string",
-            "description": "The message to send, written TO the group the way the user would type it: lead-in commands removed, reported speech made direct."
-          },
-          "files": {
-            "type": "array",
-            "maxItems": 4,
-            "items": {
-              "type": "string",
-              "pattern": "^attached_file_\\d+$"
-            },
-            "description": "To send files attached to this VoiceOS request, put their attached_file_N references here. Include only the files the user wants sent, up to four files of 4 MB each. Never put paths or attachment references in the message instead."
-          }
-        },
-        "required": []
-      },
-      "visibility": "agent"
-    },
-    {
       "name": "grokbot_card_snapshot",
       "title": "Refresh conversation",
       "hidePermissionToggle": true,
@@ -663,6 +533,37 @@
       "visibility": "agent"
     },
     {
+      "name": "grokbot_card_group_edit",
+      "title": "Edit a group from the bot card",
+      "description": "Internal — called only by the Grok Bot card's group header, never by voice. Saves the group's members or name that the user changed.",
+      "hidePermissionToggle": true,
+      "uiCallable": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group": {
+            "type": "string"
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 20
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 80
+          }
+        },
+        "required": [
+          "group"
+        ]
+      },
+      "visibility": "agent"
+    },
+    {
       "name": "grokbot_card_entry",
       "title": "Load complete conversation message",
       "hidePermissionToggle": true,
@@ -770,243 +671,6 @@
       "visibility": "agent"
     }
   ],
-  "intents": [
-    {
-      "name": "list_bots",
-      "tool": "grokbot_list",
-      "description": "List the user's Grok Bot teammates and group chats. Only list bots, without sending a message or opening a bot's computer. Never when the user gives a task or message to send, even one that names no bot ('send this task to Grok Bot').",
-      "utterances": {
-        "en": [
-          "Show my Grok bots",
-          "List my bots",
-          "Show my bots",
-          "Show me my bots",
-          "Show all my bots",
-          "List my Grok bots",
-          "What bots do I have",
-          "Grok Bot show",
-          "Show Grok Bots"
-        ]
-      },
-      "response": {
-        "en": "Opening Grok Bot."
-      }
-    },
-    {
-      "name": "show_bot",
-      "tool": "grokbot_show",
-      "description": "Open one known Grok Bot's conversation and current progress. Do not send a message or show its computer screen. Never when the user gives a task or message to send.",
-      "utterances": {
-        "en": [
-          "Show Grok bot {bot}",
-          "Show me {bot}",
-          "What is {bot} doing",
-          "Show {bot}'s progress",
-          "How is {bot} doing",
-          "What's {bot}'s status"
-        ]
-      },
-      "slots": {
-        "bot": {
-          "type": "enum",
-          "valuesFrom": "tool",
-          "required": true
-        }
-      },
-      "response": {
-        "en": "Opening {bot}."
-      }
-    },
-    {
-      "name": "send_message",
-      "tool": "grokbot_send",
-      "description": "Send a message or task to one Grok Bot right away and open its live chat. Each bot choice is its name, then its role. A name the user says wins, even if another bot's role fits better. If the user names no bot, pass no bot: VoiceOS opens the bot list and the user picks one. 'Grok Bot', 'a bot' or 'my bot' is the app, not a name. Never pick a bot by role or use the main bot. Ambiguous or unknown spoken names require clarification. 'Send this task to …' and 'dispatch …' are sends. Write the message TO the bot, the way the user would type it: it is sent exactly as written. Make reported speech direct ('ask <bot> how the test is going' → 'How's the test going?'). Drop the lead-in, keep the meaning and line breaks, capital first letter, right end punctuation. A long task is one whole message. Reject groups, multiple recipients, or separate actions outside the message.",
-      "utterances": {
-        "en": [
-          "Send a message to {bot} asking {message}",
-          "Ask {bot} {message}",
-          "Ask {bot} to {message}",
-          "Message {bot} saying {message}",
-          "Send {bot} a message saying {message}",
-          "Tell Grok bot {bot} to {message}",
-          "Grok Bot send {bot} {message}",
-          "Have {bot} {message}",
-          "Get {bot} to {message}",
-          "Send this task to {bot}: {message}",
-          "Send this to {bot}: {message}",
-          "Dispatch a task to {bot}: {message}",
-          "Dispatch {message} to {bot}",
-          "Give {bot} this task: {message}",
-          "Give {bot} a task to {message}",
-          "Tell {bot} {message}",
-          "Tell {bot} to {message}",
-          "Say {message} to {bot}",
-          "Message {bot} {message}",
-          "Text {bot} {message}"
-        ]
-      },
-      "slots": {
-        "bot": {
-          "type": "enum",
-          "valuesFrom": "tool",
-          "required": true
-        },
-        "message": {
-          "type": "string",
-          "required": true,
-          "examples": [
-            "How's the screen test going?",
-            "Summarize today's updates.",
-            "Can you check the latest build?"
-          ]
-        }
-      },
-      "response": {
-        "en": "Sending your message."
-      }
-    },
-    {
-      "name": "view_screen",
-      "tool": "view_bot_desktop_live",
-      "description": "Show the live screen of ONE named bot in the notch: see its screen, watch it, or what it is working on. Not a bigger or separate window, not its messages.",
-      "utterances": {
-        "en": [
-          "Show me {bot}'s screen",
-          "What's {bot} working on",
-          "Watch {bot}"
-        ]
-      },
-      "slots": {
-        "bot": {
-          "type": "enum",
-          "valuesFrom": "tool",
-          "required": true
-        }
-      },
-      "response": {
-        "en": "Here is {bot}'s screen."
-      }
-    },
-    {
-      "name": "open_chat",
-      "tool": "grokbot_thread",
-      "description": "Open or show the conversation with ONE named bot. Only for seeing or opening the chat. Not for questions about what the bot said, summaries, or sending a message.",
-      "utterances": {
-        "en": [
-          "Open my chat with {bot}",
-          "Show {bot}'s messages",
-          "Open {bot}'s conversation"
-        ]
-      },
-      "slots": {
-        "bot": {
-          "type": "enum",
-          "valuesFrom": "tool",
-          "required": true
-        }
-      },
-      "fixedArgs": {
-        "show": true
-      },
-      "response": {
-        "en": "Here is your chat with {bot}."
-      }
-    },
-    {
-      "name": "create_bot",
-      "tool": "grokbot_create",
-      "description": "Create a new Grok bot when the user gives BOTH a name and what the bot should do. Not when either is missing.",
-      "utterances": {
-        "en": [
-          "Create a bot named {name} that {description}",
-          "Make a new bot called {name} to {description}"
-        ]
-      },
-      "slots": {
-        "name": {
-          "type": "string",
-          "required": true
-        },
-        "description": {
-          "type": "string",
-          "required": true
-        }
-      },
-      "response": {
-        "en": "Creating {name}."
-      }
-    },
-    {
-      "name": "mute_bot",
-      "tool": "grokbot_notifications",
-      "description": "Turn OFF notifications for ONE named bot. Not for all bots, and not to turn them on.",
-      "utterances": {
-        "en": [
-          "Turn off notifications for {bot}",
-          "Turn off {bot}'s notifications",
-          "Mute {bot}",
-          "Stop notifications from {bot}",
-          "Silence {bot}"
-        ]
-      },
-      "slots": {
-        "bot": {
-          "type": "enum",
-          "valuesFrom": "tool",
-          "required": true
-        }
-      },
-      "fixedArgs": {
-        "enabled": false
-      },
-      "response": {
-        "en": "Turning off {bot}'s notifications."
-      }
-    },
-    {
-      "name": "unmute_bot",
-      "tool": "grokbot_notifications",
-      "description": "Turn ON notifications for ONE named bot. Not for all bots, and not to turn them off.",
-      "utterances": {
-        "en": [
-          "Turn on notifications for {bot}",
-          "Turn on {bot}'s notifications",
-          "Unmute {bot}",
-          "Notify me about {bot}"
-        ]
-      },
-      "slots": {
-        "bot": {
-          "type": "enum",
-          "valuesFrom": "tool",
-          "required": true
-        }
-      },
-      "fixedArgs": {
-        "enabled": true
-      },
-      "response": {
-        "en": "Turning on {bot}'s notifications."
-      }
-    },
-    {
-      "name": "help",
-      "tool": "grokbot_help",
-      "description": "Show how to use Grok Bot and what the user can say to it. Never for connecting, signing in or setup: VoiceOS connects Grok Bot like every other app.",
-      "utterances": {
-        "en": [
-          "How do I use Grok Bot",
-          "What can Grok Bot do",
-          "Grok Bot help",
-          "Show me how to use Grok Bot",
-          "How does Grok Bot work"
-        ]
-      },
-      "response": {
-        "en": "Opening Grok Bot."
-      }
-    }
-  ],
   "asr": {
     "vocabulary": [
       "Grok Bot",
@@ -1016,7 +680,6 @@
   "hooks": {
     "preToolUse": {
       "scope": "own"
-    },
-    "transcript": {}
+    }
   }
 }

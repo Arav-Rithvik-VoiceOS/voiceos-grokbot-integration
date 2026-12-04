@@ -23,10 +23,9 @@ test("signed-out shortcuts point to Apps without a sign-in card or browser launc
       const reply = await client.request({ method: "voiceos/grokbot/account", params: { action } }, accountState);
       expect(reply).toEqual({ state: "signed_out" });
     }
-    for (const phrase of ["How do I use Grok Bot", "Grok Bot help", "Show my bots", "Show all my bots"]) {
-      const intent = manifest.intents.find(i => i.utterances.en.includes(phrase));
-      expect(intent).toBeDefined();
-      const reply = await client.callTool({ name: intent!.tool, arguments: {} });
+    // The tools "How do I use Grok Bot" and "Show my bots" reach (no intents since VOS-1672).
+    for (const tool of ["grokbot_help", "grokbot_list", "grokbot_show"]) {
+      const reply = await client.callTool({ name: tool, arguments: {} });
       expect(reply.isError).not.toBe(true);
       const item = (reply.content as Array<{ type: string; text: string }>)[0];
       const body = JSON.parse(item.text);
@@ -42,9 +41,8 @@ test("signed-out shortcuts point to Apps without a sign-in card or browser launc
 });
 
 test("connecting Grok Bot is left to VoiceOS's own integrations card", () => {
-  const phrases = manifest.intents.flatMap(i => i.utterances.en.map(u => u.toLowerCase()));
-  for (const word of ["connect", "sign in", "log in", "set up"])
-    expect(phrases.filter(p => p.includes(word))).toEqual([]);
+  // No intent phrases at all, so none can catch "connect" or "sign in".
+  expect(manifest).not.toHaveProperty("intents");
   const help = manifest.tools.find(t => t.name === "grokbot_help");
   expect(help?.description).toContain("Never for connecting");
 });

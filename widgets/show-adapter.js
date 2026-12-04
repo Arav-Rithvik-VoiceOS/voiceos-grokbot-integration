@@ -45,6 +45,9 @@ boot=function(data,args,mode){const d=data&&Array.isArray(data.bots)?data:DEMO.d
  // The voice message is used once: a reopened card must not put it back in the box or fly it in again.
  // args.sent = voice already sent it (it flies in below); otherwise it is a draft for the box.
  const k=gbKey(a.open),voice=!s.argsUsed&&k&&a.message?String(a.message):'';
+ // Ask before sending (VOS-1672): the drafted message's notch files. Grok Bot holds them; the card keeps
+ // only their ids and names, so a reopened notch still shows them until they are sent or removed.
+ if(!s.argsUsed&&k&&!a.sent&&Array.isArray(a.heldFiles)&&a.heldFiles.length)gbPut({held:{...(s.held||{}),[k]:a.heldFiles.slice(0,GB_FILES_MAX)}});
  // A send with no clear bot (VOS-1672): the roster opens, and the bot the user taps gets the message in its box.
  const pick=!s.argsUsed&&!a.open&&a.pick?String(a.pick):'';if(pick)gbPut({pick});
  if(voice&&!a.sent&&!lcDrafts.has(k)){lcDrafts.set(k,voice);gbSaveDrafts()}
@@ -102,11 +105,15 @@ function gbOpen(p,instant){const panes=$('#panes');if(instant)panes.classList.ad
  gbNewSince=typeof p.newSince==='number'?{id:p.bot||p.group,t:p.newSince}:null;
  // {bot, screen}: "show me Jasper's screen" lands on the screen pane, the chat one Back away.
  if(p.bot){const b=(D.bots||[]).find(x=>x.id===p.bot);if(b){openChat(b);if(p.screen)gbOpenScreen(b)}}
- else if(p.group){const g=(D.groups||[]).find(x=>x.id===p.group);if(g){lcGroup=g.id;openChat(gbGroupRef(g));gbPending(p)}}
+ else if(p.group){const g=(D.groups||[]).find(x=>x.id===p.group);if(g){lcGroup=g.id;openChat(gbGroupRef(g))}}
  else if(p.members)gbOpenNew(p);
  if(instant)setTimeout(()=>panes.classList.remove('gb-instant'),60)}
-// A group opens with its own orb colors (the sidebar's), so the pane's accent is the group's.
 const gbGroupRef=g=>({...g,status:'working',group:true,members:g.members||[]});
+/* A group's accent (your bubbles, the send button) is its first member's color, the same from the
+   first frame to the last (VOS-1672). A group made from VoiceOS has no color of its own, so the pane
+   used to start gray and then switch to an id-derived color. */
+const gbAccent=ids=>{const b=(ids||[]).map(id=>(D.bots||[]).find(x=>x.id===id)).find(Boolean);return b?b.color:'#888888'};
+function gbPaint(c,ids){const color=gbAccent(ids);c.style.setProperty('--bot',color);c.style.setProperty('--bot-ink',inkOn(color))}
 
 /* The screen pane sits on top of the open chat (list → chat → screen). It is saved as {bot, screen}, so a
    reopened notch comes back to the screen (the pane probes the feed again); Back saves the chat instead.
@@ -124,7 +131,7 @@ function gbCloseScreen(){$('#panes').classList.remove('screen');const g=gbScreen
 const lcOpen=openChat;
 openChat=function(b){const pk=gbGet().pick;
  if(pk&&!b.group){if(!lcDrafts.get(b.id))lcDrafts.set(b.id,pk);gbSaveDrafts();gbPut({pick:''});gbPickHint()}
- lcClose();gbNew=null;lcOpen(b);lcMount(b);if(lcPane)gbPut({pane:b.group?{group:lcPane.id}:{bot:b.id}})};
+ lcClose();gbNew=null;if(b.group)b={...b,color:gbAccent(b.members)};lcOpen(b);$('#chat').classList.toggle('gb-group',!!b.group);lcMount(b);if(lcPane)gbPut({pane:b.group?{group:lcPane.id}:{bot:b.id}})};
 // "Which bot should get this?" above the roster while a picked send waits for its bot.
 function gbPickHint(){const l=$('#list');if(!l)return;const t=gbGet().pick;let h=$('#gb-pick-hint');
  if(!t){if(h)h.remove();return}
@@ -145,7 +152,7 @@ const gbSize=n=>n<1024?n+' B':n<1048576?Math.round(n/1024)+' KB':(n/1048576).toF
 function gbDrawFiles(root){const box=$('#files',root),sb=$('.send',root),i=$('#msg',root);if(!box)return;
  box.hidden=!gbFiles.length;
  box.innerHTML=gbFiles.map((f,ix)=>'<span class="file'+(f.up?' up':'')+'" data-f="'+ix+'">'+(f.url?'<img src="'+f.url+'" alt="">':'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5"/></svg>')+'<span>'+esc(f.file.name)+'</span><small>'+(f.up?f.up:gbSize(f.file.size))+'</small>'+(f.up?'':'<button class="x" type="button" aria-label="Remove">×</button>')+'</span>').join('');
- $$('.file .x',box).forEach(x=>x.onclick=()=>{const ix=+x.parentNode.dataset.f;const [g]=gbFiles.splice(ix,1);if(g&&g.url)URL.revokeObjectURL(g.url);gbDrawFiles(root)});
+ $$('.file .x',box).forEach(x=>x.onclick=()=>{const ix=+x.parentNode.dataset.f;const [g]=gbFiles.splice(ix,1);if(g&&g.url)URL.revokeObjectURL(g.url);if(g&&g.held)gbDropHeld([g.held]);gbDrawFiles(root)});
  if(sb&&i)sb.disabled=gbFiles.some(f=>f.up)||(!i.value.trim()&&!gbFiles.length);report()}
 function gbAddFiles(root,list,p){const add=Array.from(list||[]);if(!add.length)return;
  const next=gbFiles.slice();
@@ -154,6 +161,17 @@ function gbAddFiles(root,list,p){const add=Array.from(list||[]);if(!add.length)r
   if(next.length>=GB_FILES_MAX){if(p)p.say('Attach up to '+GB_FILES_MAX+' files at a time.');break}
   next.push({file:f,url:gbKind(f)==='image'?URL.createObjectURL(f):'',up:''})}
  gbFiles=next;gbDrawFiles(root)}
+/* Ask before sending (VOS-1672): files attached in the notch for a drafted message. Grok Bot holds the
+   bytes on this computer; a chip here is only an id and a name, and Grok Bot uploads the file when the
+   user presses Send (grokbot_card_send heldFiles). */
+// Grok Bot's answer when it no longer holds them: heldFiles.ts HELD_FILES_GONE (a test keeps them equal).
+const GB_HELD_GONE='The attached files are no longer ready.';
+function gbShowHeld(root,id){const h=(gbGet().held||{})[id];if(!Array.isArray(h)||!h.length)return;
+ gbFiles=gbFiles.filter(f=>!f.held).concat(h.map(f=>({held:String(f.id),file:{name:String(f.name),size:+f.size||0},url:'',up:''})));
+ gbDrawFiles(root)}
+function gbDropHeld(ids){const all=gbGet().held||{},next={};
+ Object.entries(all).forEach(([k,v])=>{const keep=(v||[]).filter(f=>!ids.includes(String(f.id)));if(keep.length)next[k]=keep});
+ gbPut({held:next})}
 function gbClearFiles(root,sent){sent.forEach(f=>{if(f.url)URL.revokeObjectURL(f.url)});gbFiles=gbFiles.filter(f=>!sent.includes(f));gbDrawFiles(root)}
 const gbB64=file=>new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).replace(/^data:[^,]*,/,''));r.onerror=()=>no(new Error('Could not read '+file.name));r.readAsDataURL(file)});
 // The card can measure its local copy. Only Grok Bot knows when the remote upload finishes.
@@ -210,12 +228,13 @@ function lcMount(b){const c=$('#chat'),list=$('#msgs',c),hd=$('.hd',c),form=$('#
  const say=line();
  const p=lcPane={id,say,group:!!b.group};
  const draft=lcDrafts.get(id);if(draft){input.value=draft;sb.disabled=!draft.trim()}
+ gbShowHeld(c,id);
  input.addEventListener('input',()=>{lcDrafts.set(id,input.value);gbSaveDrafts()});
  // A send that was in flight when an earlier document went away is unconfirmed now.
  const items=((D.threads&&D.threads[id])||[]).map(i=>i&&i.local==='sending'&&!gbFlying.has(i.id)?{...i,local:'orphan'}:i);
- p.live=LiveChat.mount({bridge:lcBridge,list,header:hd,target:{id,name:b.name,isGroup:!!b.group},
+ p.live=LiveChat.mount({bridge:lcBridge,list,header:hd,target:{id,name:b.name,isGroup:!!b.group,members:()=>{const x=(D.groups||[]).find(y=>y.id===id);return x&&x.members||[]}},
   items,nextBeforeSeq:D.nextBeforeSeqs&&D.nextBeforeSeqs[id],newSince:gbNewSince&&gbNewSince.id===id?gbNewSince.t:null,
-  renderItem:m=>lcItem(m,id,!!b.group),renderActivity:(s,t)=>gbActRow(b,s,t),updateActivity:gbActUpdate,onBots:(bots,gs,meta)=>lcBots(bots,gs,p,!!b.group,meta),statusLine:say,onScreen:()=>gbOpenScreen(b),
+  renderItem:m=>lcItem(m,id,!!b.group),renderActivity:(s,t,who)=>gbActRow(who?botById(D,who):b,s,t),updateActivity:gbActUpdate,onBots:(bots,gs,meta)=>lcBots(bots,gs,p,!!b.group,meta),statusLine:say,onScreen:()=>gbOpenScreen(b),
   onItems:(its,before)=>{D.threads[id]=its;D.nextBeforeSeqs=D.nextBeforeSeqs||{};D.nextBeforeSeqs[id]=before;gbSaveThread(id,its,before)},
   onLost:it=>{gbGiveBack(id,it.text);say('A message did not send. It is back in the box.',true)}});
  const back=$('#back',c),goBack=back.onclick;back.onclick=()=>{lcClose();gbPut({pane:null});if(goBack)goBack.call(back);gbListLive()};
@@ -261,25 +280,28 @@ function lcBots(bots,groups,p,isGroup,meta){
    it confirms it; one that still lacks it 30 s later hands it back). Replies are looked for sooner. */
 function gbSend(p,v,files){files=files||[];const id=p.id,root=$('#chat'),names=files.map(x=>x.file.name);
  const localId=p.live.addLocal(v,names);gbFlying.add(localId);gbLaunch(v,localId,id);gbBump(id);
- // A group with pending member/name edits saves them in the same call, before it sends.
- const e=p.group&&gbEdit&&gbEdit.id===id&&gbDirty(gbEdit)?gbEdit:null,edit=e&&{members:e.members.slice(),groupName:e.name.trim()||e.base.name};
  // Lock every selected chip before the first asynchronous file read. A second click cannot send it twice.
  files.forEach(f=>{f.up='Waiting…'});if(files.length)gbDrawFiles(root);
  let sending=false;
- const uploads=(async()=>{const out=[];for(const f of files)out.push(await gbUpload(root,f,id));return out})();
+ // Files Grok Bot already holds (a drafted voice message) are not uploaded from here: it sends them itself.
+ const held=files.filter(f=>f.held).map(f=>f.held);
+ const uploads=(async()=>{const out=[];for(const f of files)if(!f.held)out.push(await gbUpload(root,f,id));return out})();
  uploads.then(att=>{
   files.forEach(f=>{f.up='Sending…'});if(files.length)gbDrawFiles(root);
   sending=true;
-  return invoke('grokbot_card_send',{...(edit?{group:id,...edit}:{bot:id}),message:v,...(att.length?{attachments:att}:{})});
+  return invoke('grokbot_card_send',{bot:id,message:v,...(att.length?{attachments:att}:{}),...(held.length?{heldFiles:held}:{})});
  }).then(r=>{let body=null;try{body=unpackResult(r)}catch(e){throw {status:'failed',error:e.message}}
    // Grok Bot never confirmed it either way (VOS-1672): it may have arrived, so it is not "Not sent".
    if(body&&body.deliveryUnknown)throw {status:'unknown'};
    if(!body||body.sent!==true)throw {status:'failed',error:(body&&body.message)||'The send was not confirmed.'};
-   if(files.length)gbClearFiles(root,files);gbLocal(id,localId,'sent');
-   if(edit)gbSaved(id,body.members||edit.members,body.groupName||edit.groupName)})
+   if(files.length)gbClearFiles(root,files);if(held.length)gbDropHeld(held);gbLocal(id,localId,'sent')})
   .catch(e=>{if(sending&&e&&e.status==='unknown'){
-    if(files.length)gbClearFiles(root,files);gbLocal(id,localId,'orphan');gbSay(id,'Check the chat before sending again.');return}
-   gbLocal(id,localId,null);gbGiveBack(id,v);files.forEach(f=>{f.up=''});gbDrawFiles(root);
+    if(files.length)gbClearFiles(root,files);if(held.length)gbDropHeld(held);gbLocal(id,localId,'orphan');gbSay(id,'Check the chat before sending again.');return}
+   gbLocal(id,localId,null);gbGiveBack(id,v);files.forEach(f=>{f.up=''});
+   // Grok Bot no longer holds them (expired or restarted): drop those chips, so the next send can go.
+   const why=String((e&&(e.error||e.message))||'');
+   if(held.length&&why.includes(GB_HELD_GONE)){gbClearFiles(root,files.filter(f=>f.held));gbDropHeld(held);gbDrawFiles(root);gbSay(id,why);return}
+   gbDrawFiles(root);
    gbSay(id,sending?'Not sent. Your message is back in the box.':'The upload did not finish. Your message was not sent.')})
   .finally(()=>gbFlying.delete(localId))}
 /* Voice already sent this message: it still leaves the box and flies into the orb, as a tap send does.
@@ -307,12 +329,12 @@ function gbLaunch(text,localId,id){const c=$('#chat'),a=$('.hd .av',c);if(a)Moti
 /* New group: the same chat pane, before the group exists. Tap the avatars to pick bots, name it, and the
    first send creates it (grokbot_card_send with members + groupName); the pane then becomes that group's
    live chat. The pane itself is remembered, so a reopened notch comes back to it. */
-function gbOpenNew(o){lcClose();const c=$('#chat');gbNew={members:[...new Set(o.members||[])],name:o.groupName||'',open:false,busy:false};
- c.style.setProperty('--bot','#777777');c.style.setProperty('--bot-ink','#fff');
+function gbOpenNew(o){lcClose();const c=$('#chat');gbNew={members:[...new Set(o.members||[])],name:o.groupName||'',open:false,busy:false,forceNew:!!o.newGroup};
+ gbPaint(c,gbNew.members);c.classList.add('gb-group');
  c.innerHTML='<div class="hd chat-hd"><button class="back" id="back" aria-label="Back"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg></button>'
-  +'<div class="mid"><div class="pill"><button class="stack gb-pick" id="gb-pick" aria-label="Choose bots"></button><div class="grow"><input class="gb-gname" id="gb-gname" placeholder="Name this group" autocomplete="off" maxlength="80"></div></div></div></div><div class="sys gb-count" id="gb-count"></div>'
+  +'<div class="mid"><div class="pill"><button class="stack gb-pick" id="gb-pick" aria-label="Choose bots"></button><div class="grow"><input class="gb-gname" id="gb-gname" placeholder="Name this group" autocomplete="off" maxlength="80"></div></div></div></div>'
   +'<div class="gb-members" id="gb-members" hidden></div>'
-  +msgsBox('<div class="sys gb-empty">Pick the bots, then send the first message to start the group.</div>')+composer('the group');
+  +msgsBox('')+composer('the group');
  $('#panes').classList.add('open');
  const name=$('#gb-gname',c),form=$('#compose',c),input=$('#msg',form),sb=$('.send',form);
  const st=document.createElement('div');st.className='sys lc-st';st.setAttribute('role','status');st.hidden=true;form.before(st);
@@ -322,11 +344,12 @@ function gbOpenNew(o){lcClose();const c=$('#chat');gbNew={members:[...new Set(o.
  input.addEventListener('input',()=>{lcDrafts.set('new',input.value);gbSaveDrafts()});
  $('#gb-pick',c).onclick=()=>{gbNew.open=!gbNew.open;gbDrawNew()};
  $('#back',c).onclick=()=>{gbNew=null;gbPut({pane:null});$('#panes').classList.remove('open')};
- wireComposer(c,()=>{});gbNew.root=c;gbDrawNew();gbSaveNew()}
-function gbSaveNew(){if(gbNew)gbPut({pane:{members:gbNew.members,groupName:gbNew.name}})}
+ wireComposer(c,()=>{});gbNew.root=c;gbShowHeld(c,'new');gbDrawNew();gbSaveNew()}
+// forceNew: voice asked for a new group (VOS-1672), so Send creates one even if a group already has these bots.
+function gbSaveNew(){if(gbNew)gbPut({pane:{members:gbNew.members,groupName:gbNew.name,...(gbNew.forceNew?{newGroup:true}:{})}})}
 function gbDrawNew(){const c=$('#chat'),n=gbNew;if(!n)return;const picked=n.members.map(id=>botById(D,id));
  $('#gb-pick',c).innerHTML=picked.length?picked.map(b=>av(b,'mini')).join(''):'<span class="gb-plus">+</span>';
- $('#gb-count',c).textContent=picked.length?'New group · '+picked.map(b=>b.name).join(', '):'New group · tap + to add bots';
+ gbPaint(c,n.members);
  const m=$('#gb-members',c);m.hidden=!n.open;
  m.innerHTML=(D.bots||[]).map(b=>'<button class="row gb-mrow" data-pick="'+esc(b.id)+'" aria-pressed="'+n.members.includes(b.id)+'">'+av(b,'small')+'<span class="t2 grow">'+esc(b.name)+'</span><span class="gb-check">'+(n.members.includes(b.id)?'✓':'')+'</span></button>').join('');
  $$('[data-pick]',m).forEach(r=>r.onclick=()=>{const id=r.dataset.pick;n.members=n.members.includes(id)?n.members.filter(x=>x!==id):[...n.members,id];gbDrawNew();gbSaveNew()});
@@ -334,51 +357,61 @@ function gbDrawNew(){const c=$('#chat'),n=gbNew;if(!n)return;const picked=n.memb
 function gbNewSend(v){const n=gbNew,c=$('#chat'),input=$('#msg',c),sb=$('.send',c);if(!n||n.busy)return;
  if(n.members.length<2){n.say('Add at least two bots to start a group.',true);n.open=true;gbDrawNew();return}
  if(!CAN_INVOKE){n.say('Sending is unavailable in this host. Your draft is still here.',true);return}
- n.busy=true;n.open=false;gbDrawNew();input.value='';sb.disabled=true;input.disabled=true;n.say('Starting the group…');
- const list=$('#msgs',c),e=$('.gb-empty',list);if(e)e.remove();
+ n.busy=true;n.open=false;gbDrawNew();input.value='';sb.disabled=true;input.disabled=true;
+ const list=$('#msgs',c);
  const b=document.createElement('div');b.className='bubble me fade-in';b.textContent=v;b.dataset.lc='gb-first';list.appendChild(b);list.scrollTop=list.scrollHeight;
  gbLaunch(v,'gb-first','');
  const members=n.members.slice(),groupName=n.name.trim();
- invoke('grokbot_card_send',{members,groupName,message:v})
+ // A drafted voice message's notch files (VOS-1672): Grok Bot holds them for exactly these bots and sends them itself.
+ const held=gbFiles.filter(f=>f.held).map(f=>f.held);
+ invoke('grokbot_card_send',{members,groupName,message:v,...(n.forceNew?{newGroup:true}:{}),...(held.length?{heldFiles:held}:{})})
   .then(r=>{let body=null;try{body=unpackResult(r)}catch(err){throw {status:'failed',error:err.message}}
    if(body&&body.deliveryUnknown)throw {status:'unknown'};
    if(!body||body.sent!==true||!body.group)throw {status:'failed',error:(body&&body.message)||'The group was not created.'};
-   const g={id:body.group,name:body.groupName||groupName||'New group',members:body.members||members,time:'now',last:v,color:'#777777',shape:'blob'};
+   const g={id:body.group,name:body.groupName||groupName||'New group',members:body.members||members,time:'now',last:v,color:gbAccent(body.members||members),shape:'blob'};
    D.groups=[...(D.groups||[]).filter(x=>x.id!==g.id),g];render(D);gbPut({madeGroups:[...(gbGet().madeGroups||[]).filter(x=>x.id!==g.id),g]});
    D.threads=D.threads||{};D.threads[g.id]=[{id:'lc-local-first-'+Date.now().toString(36),from:'me',text:v,timestampMs:Date.now(),local:'sent'}];
-   lcDrafts.delete('new');gbSaveDrafts();gbSaveThread(g.id,D.threads[g.id],undefined);
+   lcDrafts.delete('new');gbSaveDrafts();gbSaveThread(g.id,D.threads[g.id],undefined);if(held.length)gbDropHeld(held);
    lcGroup=g.id;openChat(gbGroupRef(g));if(lcPane)lcPane.live.hurry()})
   .catch(err=>{if(!gbNew)return;const st=err&&err.status;n.busy=false;
-   if(st==='unknown'){n.say('Not confirmed. Check Grok Bot before sending again.',true);return}
+   if(st==='unknown'){if(held.length){gbClearFiles(c,gbFiles.filter(f=>f.held));gbDropHeld(held)}n.say('Not confirmed. Check Grok Bot before sending again.',true);return}
    b.remove();input.disabled=false;if(!input.value.trim()){input.value=v;lcDrafts.set('new',v);gbSaveDrafts()}sb.disabled=!input.value.trim();
+   const why=String((err&&(err.error||err.message))||'');
+   if(held.length&&why.includes(GB_HELD_GONE)){gbClearFiles(c,gbFiles.filter(f=>f.held));gbDropHeld(held);n.say(why,true);return}
    n.say(((st==='cancelled'?'':(err&&(err.error||err.message))||'')+' Not sent. Your message is back in the box.').trim(),true)})}
 
-/* Existing group: the header's avatars and name are its editor, like the new-group pane's. Edits stay
-   pending (saved with the pane, so a reopened notch keeps them) and the next send saves them first
-   (grokbot_card_send with group + members + groupName). Back drops unsent edits. */
+/* Existing group: the header's avatars and name are its editor, like the new-group pane's. Each
+   edit saves at once (gbSaveGroup, VOS-1672): no send needed. */
 const gbSame=(a,b)=>a.length===b.length&&a.every(x=>b.includes(x));
-const gbDirty=e=>!gbSame(e.members,e.base.members)||(!!e.name.trim()&&e.name.trim()!==e.base.name);
 function gbMountEdit(g,c){const hd=$('.hd',c),stack=hd&&$('.stack',hd),t=hd&&$('.t2',hd);if(!g||!stack||!t)return;
  const e=gbEdit={id:g.id,base:{members:(g.members||[]).slice(),name:g.name},members:(g.members||[]).slice(),name:g.name,open:false};
  const pick=document.createElement('button');pick.className='stack gb-pick';pick.id='gb-pick';pick.setAttribute('aria-label','Edit members');stack.replaceWith(pick);
  const name=document.createElement('input');name.className='gb-gname';name.id='gb-gname';name.maxLength=80;name.autocomplete='off';name.setAttribute('aria-label','Group name');name.value=g.name;t.replaceWith(name);
  const m=document.createElement('div');m.className='gb-members';m.id='gb-members';m.hidden=true;hd.after(m);
  name.addEventListener('input',()=>{e.name=name.value;gbSaveEdit()});
+ name.addEventListener('keydown',ev=>{if(ev.key==='Enter'){ev.preventDefault();name.blur()}});
+ name.addEventListener('change',()=>{const v=name.value.trim();if(!v){e.name=e.base.name;name.value=e.name;gbSaveEdit();return}if(v!==e.base.name)gbSaveGroup({name:v})});
  pick.onclick=()=>{e.open=!e.open;gbDrawEdit()};gbDrawEdit()}
-// Voice's (or the saved pane's) pending edits, applied to the pane openChat just mounted.
-function gbPending(p){const e=gbEdit;if(!e||e.id!==p.group||(!p.members&&!p.groupName))return;
- if(Array.isArray(p.members))e.members=[...new Set(p.members)];
- if(p.groupName){e.name=String(p.groupName);const n=$('#chat #gb-gname');if(n)n.value=e.name}
- gbDrawEdit();gbSaveEdit()}
-function gbSaveEdit(){const e=gbEdit;if(!e||!lcPane||lcPane.id!==e.id)return;const d=gbDirty(e);
- gbPut({pane:d?{group:e.id,members:e.members,groupName:e.name}:{group:e.id}});lcPane.say(d?'Your changes save when you send.':'');
+function gbSaveEdit(){const e=gbEdit;if(!e||!lcPane||lcPane.id!==e.id)return;gbPut({pane:{group:e.id}});
  const i=$('#chat #msg');if(i)i.placeholder='Message '+(e.name.trim()||e.base.name)}
+/* A group edit saves the moment the user makes it (VOS-1672), no send needed: one call at a time,
+   in order, each with the whole member list. A failed save puts the header back to what Grok Bot has. */
+let gbEditQ=Promise.resolve();
+function gbSaveGroup(change){const e=gbEdit;if(!e)return;const id=e.id;
+ if(!CAN_INVOKE){if(lcPane)lcPane.say('Saving is unavailable in this host.',true);return}
+ gbEditQ=gbEditQ.then(()=>invoke('grokbot_card_group_edit',{group:id,...change})).then(r=>{let body=null;try{body=unpackResult(r)}catch(_){}
+   if(!body||body.ok!==true)throw {error:(body&&body.message)||''};
+   gbSaved(id,body.members,body.name)})
+  .catch(err=>{const x=gbEdit;if(x&&x.id===id){x.members=x.base.members.slice();x.name=x.base.name;const n=$('#chat #gb-gname');if(n)n.value=x.name;gbDrawEdit();gbSaveEdit()}
+   if(lcPane&&lcPane.id===id)lcPane.say((String((err&&(err.error||err.message))||'')+' Not saved.').trim(),true)})}
 function gbDrawEdit(){const c=$('#chat'),e=gbEdit,pick=$('#gb-pick',c),m=$('#gb-members',c);if(!e||!pick||!m)return;
  const picked=e.members.map(id=>botById(D,id));
  pick.innerHTML=picked.length?picked.map(b=>av(b,'mini')).join(''):'<span class="gb-plus">+</span>';
  m.hidden=!e.open;
  m.innerHTML=(D.bots||[]).map(b=>'<button class="row gb-mrow" data-pick="'+esc(b.id)+'" aria-pressed="'+e.members.includes(b.id)+'">'+av(b,'small')+'<span class="t2 grow">'+esc(b.name)+'</span><span class="gb-check">'+(e.members.includes(b.id)?'✓':'')+'</span></button>').join('');
- $$('[data-pick]',m).forEach(r=>r.onclick=()=>{const id=r.dataset.pick;e.members=e.members.includes(id)?e.members.filter(x=>x!==id):[...e.members,id];gbDrawEdit();gbSaveEdit()});
+ $$('[data-pick]',m).forEach(r=>r.onclick=()=>{const id=r.dataset.pick,next=e.members.includes(id)?e.members.filter(x=>x!==id):[...e.members,id];
+  if(!next.length){if(lcPane)lcPane.say('Keep at least one bot in the group.',true);return}
+  e.members=next;gbDrawEdit();gbSaveGroup({members:next})});
  report()}
 // The send saved the edits: they are the group's now, in the roster and as the pane's new baseline.
 function gbSaved(id,members,name){D.groups=(D.groups||[]).map(g=>g.id===id?{...g,members,name}:g);render(D);

@@ -25,6 +25,13 @@ test("desktop websocket validation accepts the shared computer's port_token shap
   expect(computerWindow.validateDesktopWebSocketUrl(raw)).toBe(raw);
 });
 
+test("desktop websocket validation accepts a bot's own box signed with port_token (Grok Bot 1.6.0, VOS-1672)", () => {
+  // Newer accounts get an empty network_token; the fork proxy takes the fork
+  // port pass as port_token instead. Before this fix the card refused it.
+  const raw = "wss://fork.cursorvm.com/websockify?token=5&port_token=secret&resume_lower_s=900&resume_upper_s=18000";
+  expect(computerWindow.validateDesktopWebSocketUrl(raw)).toBe(raw);
+});
+
 test("desktop websocket validation rejects non-TLS, private, credentialed, and malformed targets", () => {
   const invalid = [
     "ws://pod-7.cursorvm.com/websockify?token=5&network_token=secret",
@@ -41,6 +48,8 @@ test("desktop websocket validation rejects non-TLS, private, credentialed, and m
     "wss://pod-7.cursorvm.com/websockify?port_token=",
     "wss://pod-7.cursorvm.com/websockify?port_token=a&port_token=b",
     "wss://pod-7.cursorvm.com/websockify?port_token=a&token=5&network_token=secret",
+    "wss://pod-7.cursorvm.com/websockify?token=5&port_token=a&port_token=b",
+    "wss://pod-7.cursorvm.com/websockify?token=&port_token=a",
     "ws://pod-7.cursorvm.com/websockify?port_token=a",
     "wss://cursorvm.com.evil.test/websockify?port_token=a",
     "not a url",

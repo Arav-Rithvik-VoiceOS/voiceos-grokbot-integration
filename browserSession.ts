@@ -795,6 +795,10 @@ export async function browserGateway(wake: boolean) {
     baseUrl: url.href.replace(/\/$/, ""),
     token: String(route.gatewayToken),
     networkToken: route.networkToken,
+    // Grok Bot 1.6.0 accounts get port passes and an empty networkToken
+    // (VOS-1672). Older accounts still get networkToken, so keep both.
+    portToken: route.gatewayPortToken ? String(route.gatewayPortToken) : undefined,
+    forkPortToken: route.forkVncPortToken ? String(route.forkVncPortToken) : undefined,
     vncPrimaryUrl: safeViewerUrl(route.vncUrl),
     vncForkBaseUrl: safeViewerUrl(route.forkVncBaseUrl),
   };
