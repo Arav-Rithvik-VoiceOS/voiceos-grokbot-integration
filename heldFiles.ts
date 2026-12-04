@@ -51,3 +51,10 @@ export class HeldFiles {
     for (const [id, file] of this.files) if (now - file.at > HELD_FILE_TTL_MS) this.files.delete(id);
   }
 }
+
+/** Files drafted for a group that does not exist yet are held for its exact
+ * bots: a send from the new-group pane with other bots gets HELD_FILES_GONE
+ * instead of the files (VOS-1672). */
+export function newGroupHoldKey(memberIds: string[]): string {
+  return `new:${[...new Set(memberIds)].sort().join(",")}`;
+}

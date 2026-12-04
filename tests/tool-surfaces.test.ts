@@ -50,8 +50,8 @@ test("the model still gets routing text from the server for every user-visible t
 });
 
 test("agent-only tools keep their full routing text in the manifest", () => {
-  for (const name of ["grokbot_list", "get_grokbots", "grokbot_help", "grokbot_notifications", "grokbot_thread", "grokbot_prepare_message", "grokbot_group"]) {
-    expect(tools.find(t => t.name === name)!.description).toMatch(/Use when|Use for|Use FIRST|Use AFTER/);
+  for (const name of ["grokbot_list", "get_grokbots", "grokbot_help", "grokbot_notifications", "grokbot_thread"]) {
+    expect(tools.find(t => t.name === name)!.description).toMatch(/Use when|Use for/);
   }
 });
 

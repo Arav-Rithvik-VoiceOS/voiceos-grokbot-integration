@@ -41,3 +41,14 @@ test("the card recognizes Grok Bot's 'no longer ready' answer", () => {
   expect(marker).toBeDefined();
   expect(HELD_FILES_GONE.startsWith(marker!)).toBe(true);
 });
+
+// VOS-1672: a voice draft to a new group opens the new-group pane. Its held
+// notch files show there and go with that pane's Send, and a pane voice opened
+// with newGroup keeps that flag (also across a reopened notch).
+test("the new-group pane shows held files and sends them, with newGroup when voice asked for one", () => {
+  const adapter = readFileSync(join(import.meta.dir, "../widgets/show-adapter.js"), "utf8");
+  expect(adapter).toContain("gbShowHeld(c,'new')");
+  expect(adapter).toContain("forceNew:!!o.newGroup");
+  expect(adapter).toContain("...(gbNew.forceNew?{newGroup:true}:{})");
+  expect(adapter).toContain("invoke('grokbot_card_send',{members,groupName,message:v,...(n.forceNew?{newGroup:true}:{}),...(held.length?{heldFiles:held}:{})})");
+});

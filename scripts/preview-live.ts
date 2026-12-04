@@ -267,7 +267,7 @@ const htmlOf = (card: Card) => card._voiceos_glance.blocks[0].html;
 const OLDER_CURSOR = 300, SHOW_CURSOR = 350, SHOW_TAIL = 6;
 const showEntries: Record<string, TranscriptEntry[]> = { piper: piperEntries, finch: finchEntries, jasper: [], nova: [], jarvis: [], theo: theoEntries, g1: groupEntries };
 // The roster card as grokbot_show bakes it (6-entry tails); `open` bakes the opened conversation's
-// longer page first, the way voice (grokbot_send / grokbot_group / grokbot_thread show) opens it.
+// longer page first, the way voice (grokbot_send / grokbot_thread show) opens it.
 const showOf = (open?: Parameters<typeof cards.showCard>[4], full?: string, prefs = PREFS) => cards.showCard(
   agents, "",
   Object.fromEntries(Object.entries(showEntries).map(([id, e]) => [id, conv.toCardThread(id === full ? e : e.slice(-SHOW_TAIL))])),

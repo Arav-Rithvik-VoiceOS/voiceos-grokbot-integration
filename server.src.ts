@@ -15,7 +15,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { createHash } from "node:crypto";
 import { FILE_LIMIT, FILES_DESCRIPTION, checkAttachmentData, notchAttachments } from "./notchAttachments.ts";
-import { HeldFiles, type HeldFileInfo } from "./heldFiles.ts";
+import { HeldFiles, newGroupHoldKey, type HeldFileInfo } from "./heldFiles.ts";
 import {
   IntegrationError,
   withoutWaking,
@@ -55,22 +55,18 @@ import {
 import { recordCardPoll, cardCovers } from "./cardWatch.ts";
 import { ReplyNotices, shortBotName } from "./replyNotices.ts";
 import { RFB_B64 } from "./assets.generated.ts";
-import { guideCard, reconnectCard, showCard, rosterData, orbIcon, type ShowOpen, toBot, toThread, confirmationRows, confirmationContext, type ConfirmRow, GROK_COLOR_IDS, GROK_SHAPE_IDS, normalizeColorId, normalizeShapeId } from "./cards.ts";
+import { guideCard, reconnectCard, showCard, rosterData, orbIcon, type ShowOpen, toBot, toThread, GROK_COLOR_IDS, GROK_SHAPE_IDS, normalizeColorId, normalizeShapeId } from "./cards.ts";
 
-import { PREPARE_DESCRIPTION, SEND_MODEL_DESCRIPTION, GET_BOTS_TOOL, GET_BOTS_DESCRIPTION, LIST_DESCRIPTION, SEND_BOT_ID_DESCRIPTION, SEND_ADDRESSED_AS_DESCRIPTION, SEND_TASK_DESCRIPTION, UNSURE_BOT_ID, FILES_NEED_BOT, MESSAGE_NEEDS_BOT, CARD_SEND_DESCRIPTION, GROUP_DESCRIPTION, CONTEXT_DESCRIPTION, resolveMessageRecipient, tidySpoken, resolveMessageGroup, threadForModel, THREAD_DESCRIPTION, type MessageArgs } from "./messaging.ts";
+import { SEND_MODEL_DESCRIPTION, GET_BOTS_TOOL, GET_BOTS_DESCRIPTION, LIST_DESCRIPTION, SEND_RECIPIENT_IDS_DESCRIPTION, SEND_NEW_GROUP_DESCRIPTION, SEND_GROUP_NAME_DESCRIPTION, SEND_MESSAGE_DESCRIPTION, SEND_ADDRESSED_AS_DESCRIPTION, SEND_TASK_DESCRIPTION, FILES_NEED_BOT, MESSAGE_NEEDS_BOT, CARD_SEND_DESCRIPTION, resolveMessageRecipient, tidySpoken, resolveMessageGroup, pickRecipients, whichGroupQuestion, threadForModel, THREAD_DESCRIPTION, type MessageArgs } from "./messaging.ts";
 import { acknowledgeChat, conversationSnapshot, conversationImage, conversationEntry, performConversationAction } from "./conversationService.ts";
 import { needsAttention, toCardThread, type CardItem } from "./conversation.ts";
 import { botsForModel } from "./botList.ts";
-import { RosterCache, registerToolHooks } from "./toolHooks.ts";
+import { registerToolHooks } from "./toolHooks.ts";
 
 const server = new McpServer({ name: TOOLKIT, version: "1.0.0" });
-/** The last roster, for the preToolUse hook (toolHooks.ts). */
-const rosterCache = new RosterCache(() => listAgents());
 /** Every roster read goes to the gateway; none is served from a cache. */
 async function listAgents(): Promise<Agent[]> {
-  const agents = await readAgents();
-  rosterCache.note(agents);
-  return agents;
+  return readAgents();
 }
 /** The sidebar's pins, sections and Main Bot, as the Grok Bot app orders its
  * roster. Local files plus one quick gateway read, so it is memoized briefly:
@@ -96,12 +92,6 @@ function rosterPrefs(): Promise<SidebarPrefs> {
   prefsCache = { at: Date.now(), value };
   return value;
 }
-/** A recipient's last few messages as a confirmation draws them. Bounded: the
- * model copies prepare's context into the send verbatim, and rendered markdown
- * (tables, highlighted code) is far larger than its text. */
-const recentRows = async (id: string): Promise<ConfirmRow[]> =>
-  confirmationRows(toThread((await transcriptTail(id, 6)).entries ?? [], 12_000));
-
 /** A tool result: JSON for the model, plus (optionally) a live glance card. */
 function result(payload: Record<string, unknown>, glance?: Record<string, unknown>) {
   const body = glance ? { ...payload, ...glance } : payload;
@@ -965,44 +955,6 @@ server.registerTool(
     }),
 );
 
-// Resolve live group identities before grokbot_group. A 1:1 send needs no
-// preparation: grokbot_send checks its exact botId itself (VOS-1672).
-server.registerTool("grokbot_prepare_message", {
-  title: "Check message recipients",
-  description: PREPARE_DESCRIPTION,
-  inputSchema: {
-    group: z.string().optional().describe("An existing group's name as the user said it, or its ID."),
-    members: z.union([z.array(z.string()), z.string()]).optional().describe("Group members as the user said them, or their IDs."),
-    groupName: z.string().optional().describe("A new group name, composed as the user would type it."),
-    // No `message`: the model writes it once, in grokbot_group.
-    // Taking it here too made a long task get typed twice (~15 s more).
-  },
-  annotations: { readOnlyHint: true },
-}, async (args: MessageArgs) => handle("grokbot_prepare_message", async () => {
-  if (args.group === undefined && args.members === undefined && args.groupName === undefined) {
-    throw new IntegrationError("not_found", "Which group, or which bots, should get this group message? To message one bot, use grokbot_send with its botId.");
-  }
-  const agents = await listAgents();
-  const { existing, memberIds } = resolveMessageGroup(args, agents);
-  if (!existing && !memberIds.length && args.members === undefined && args.groupName === undefined) {
-    throw new IntegrationError("not_found", "Which bot or group do you want to message?");
-  }
-  const { message: _dropped, ...rest } = args;
-  const resolved: MessageArgs = { ...rest, ...(existing ? { group: existing.id } : {}), members: memberIds };
-  const threads: Record<string, ConfirmRow[]> = {};
-  if (existing) {
-    try { threads[existing.id] = await recentRows(existing.id); }
-    catch { /* Registration can precede the first transcript. */ }
-  }
-  const keep = [...(existing ? [existing.id, ...(existing.memberIds ?? [])] : []), ...memberIds];
-  const context = confirmationContext(agents, threads, keep);
-  // NO glance here, on purpose: a glance on a pre-step becomes the turn's
-  // result on screen, and the chat card grokbot_group opens a moment later
-  // must be the one the user sees.
-  return result({ ready: true, nextTool: "grokbot_group",
-    args: { ...resolved, confirmationContext: context }, message: "Recipients verified. Call nextTool with the returned args plus the message." });
-}));
-
 // ── WRITE: the one 1:1 send path — only the card's send arrow reaches it ──
 // Resolves the recipient by exact identity, sends once and starts the reply
 // watch. No receipt: the card that sent stays open and its live chat refreshes
@@ -1058,18 +1010,18 @@ async function uploadNotchFiles(target: string, files: ReturnType<typeof notchAt
   return uploaded;
 }
 
-// ── WRITE: grokbot_send — drafts (Ask before sending) or sends, then opens the bot's chat ──
-// With "Ask before sending" on (the default), the card opens on Piper's chat
-// with the message and any notch files in the box, and nothing is sent until
-// the user presses Send. With it off, "Send a message to Piper" sends, and the
-// card opens with the message flying from the box into the orb, the same as a
-// tap send. No `readOnlyHint` (it can send), and no `confirmation`: the
-// setting above is the approval, so VoiceOS's own card never doubles it.
-// The model picks the bot from get_grokbots's result (botList.ts) and passes
-// its exact id. The code checks only facts: the id must be one of
-// this account's individual bots in a roster read right now. Anything else
-// (no id, an unknown, stale or other account's id, a group) opens the bot list
-// with the message in the box and sends nothing (VOS-1672).
+// ── WRITE: grokbot_send — drafts (Ask before sending) or sends, then opens the chat ──
+// One voice send path for a bot, a group, or several bots (VOS-1672). With
+// "Ask before sending" on (the default), the card opens on the chat with the
+// message and any notch files in the box, and nothing is sent until the user
+// presses Send. With it off, the message is sent and flies from the box into
+// the orb, the same as a tap send. No `readOnlyHint` (it can send), and no
+// `confirmation`: the setting above is the approval, so VoiceOS's own card
+// never doubles it.
+// The model picks the recipients from get_grokbots's result (botList.ts) and
+// passes their exact ids. pickRecipients checks only facts against a roster
+// read right now; anything unclear opens the bot list with the message in the
+// box and sends nothing. Voice never edits a group's members or name.
 server.registerTool(
   "grokbot_send",
   {
@@ -1078,49 +1030,88 @@ server.registerTool(
     inputSchema: {
       addressedAs: z.string().optional().describe(SEND_ADDRESSED_AS_DESCRIPTION),
       task: z.string().optional().describe(SEND_TASK_DESCRIPTION),
-      botId: z.string().optional().describe(SEND_BOT_ID_DESCRIPTION),
+      recipientIds: z.array(z.string()).min(1).max(20).optional().describe(SEND_RECIPIENT_IDS_DESCRIPTION),
+      newGroup: z.boolean().optional().describe(SEND_NEW_GROUP_DESCRIPTION),
+      groupName: z.string().max(80).optional().describe(SEND_GROUP_NAME_DESCRIPTION),
       files: notchFileRefs,
-      message: z
-        .string()
-        .optional()
-        .describe("The message or task, written TO the bot the way the user would type it: meaning kept, lead-in verbs like 'tell Piper to' dropped, reported speech made direct ('ask Piper how the test is going' → 'How's the test going?')."),
+      message: z.string().optional().describe(SEND_MESSAGE_DESCRIPTION),
     },
   },
-  async (args: { addressedAs?: string; task?: string; botId?: string; message?: string; files?: string[] }, extra) =>
+  async (args: { addressedAs?: string; task?: string; recipientIds?: string[]; newGroup?: boolean; groupName?: string; message?: string; files?: string[] }, extra) =>
     handle("grokbot_send", async () => {
       // A fresh read of the signed-in account's roster, never get_grokbots's answer.
       const agents = await listAgents();
-      const botId = args.botId?.trim();
-      // "unsure" (or no id) is the model saying it does not know which bot.
-      const bot = botId && botId !== UNSURE_BOT_ID ? agents.find(a => a.id === botId && !a.isGroup) : undefined;
       const files = notchAttachments(args.files, extra?._meta);
       const text = tidySpoken(args.message ?? "");
-      if (!bot) return openBotListFor(agents, text, files.length > 0);
+      const to = pickRecipients(args.recipientIds, agents, args.newGroup === true);
+      if (to.kind === "unclear") return openBotListFor(agents, text, files.length > 0);
+      if (to.kind === "whichGroup") {
+        return result({ sent: false, needsGroup: true, groups: to.groups.map((g) => ({ id: g.id, name: g.name })),
+          message: whichGroupQuestion(to.groups) });
+      }
+      if (to.kind === "newGroup") return newGroupSend(agents, to.members, args.groupName?.trim() ?? "", text, files, args.newGroup === true);
+      const target = to.kind === "bot" ? to.bot : to.group;
       // Read BEFORE sending: the card's history then ends just before this
       // message, which arrives as the fly-in and the live chat's next refresh.
-      const tail = await transcriptTail(bot.id, 20);
+      const tail = await transcriptTail(target.id, 20);
       if (!text && !files.length) {
-        return result({ opened: true, sent: false, bot: bot.name, botId: bot.id, message: `Opened ${bot.name}. Nothing was sent.` },
-          await conversationCard(agents, { bot: bot.id }, tail));
+        return result({ opened: true, sent: false, ...who(target), message: `Opened ${target.name}. Nothing was sent.` },
+          await conversationCard(agents, openOf(target), tail));
       }
       // Ask before sending (the user's setting, never the model's): open the
-      // bot's chat with the message and files in the box. Nothing leaves this
+      // chat with the message and files in the box. Nothing leaves this
       // computer until the user presses Send there (grokbot_card_send).
       if (askBeforeSending()) {
-        const held = heldFiles.hold(bot.id, files);
+        const held = heldFiles.hold(target.id, files);
         return result(
-          { sent: false, drafted: true, bot: bot.name, botId: bot.id, draftMessage: text,
-            message: `I drafted the message to ${bot.name}. Please review it and press send. It has not been sent.` },
-          await conversationCard(agents, { bot: bot.id }, tail, text, false, held),
+          { sent: false, drafted: true, ...who(target), draftMessage: text,
+            message: `I drafted the message to ${target.name}. Please review it and press send. It has not been sent.` },
+          await conversationCard(agents, openOf(target), tail, text, false, held),
         );
       }
-      await sendToBot(bot, text, tail, await uploadNotchFiles(bot.id, files));
+      const uploads = await uploadNotchFiles(target.id, files);
+      if (target.isGroup) await sendPrompt(target.id, text, uploads);
+      else await sendToBot(target, text, tail, uploads);
       return result(
-        { sent: true, bot: bot.name, botId: bot.id, sentMessage: text, message: `I've sent your message to ${bot.name}.` },
-        await conversationCard(agents, { bot: bot.id }, tail, text, true),
+        { sent: true, ...who(target), sentMessage: text, message: `I've sent your message to ${target.name}.` },
+        await conversationCard(agents, openOf(target), tail, text, true),
       );
     }),
 );
+
+/** How a send result names its recipient for the model. */
+const who = (a: Agent) => (a.isGroup ? { group: a.name, groupId: a.id } : { bot: a.name, botId: a.id });
+
+/** Two or more bots with no group of exactly them, or newGroup. The group is
+ * created only when a message goes to it: with newGroup or "Ask before
+ * sending", the card opens the new-group pane with the message and files in
+ * the box, and the card's Send creates it (grokbot_card_send). With Ask off and
+ * no newGroup, it is created and sent at once, like any other send. */
+async function newGroupSend(agents: Agent[], members: Agent[], groupName: string, text: string, files: ReturnType<typeof notchAttachments>, newGroup: boolean) {
+  const memberIds = members.map((b) => b.id);
+  const names = members.map((b) => b.name).join(", ");
+  const pane: ShowOpen = { members: memberIds, ...(groupName ? { groupName } : {}), ...(newGroup ? { newGroup: true } : {}) };
+  const facts = { newGroup: true, members: members.map((b) => b.name), ...(groupName ? { groupName } : {}) };
+  if (!text && !files.length) {
+    return result({ opened: true, sent: false, ...facts, message: `Opened a new group with ${names}. Nothing was sent.` },
+      await conversationCard(agents, pane));
+  }
+  if (newGroup || askBeforeSending()) {
+    const held = heldFiles.hold(newGroupHoldKey(memberIds), files);
+    return result(
+      { sent: false, drafted: true, ...facts, draftMessage: text,
+        message: `I drafted the message to a new group with ${names}. Please review it and press send: that creates the group and sends it. It has not been sent.` },
+      await conversationCard(agents, pane, {}, text, false, held),
+    );
+  }
+  const s = await sendToGroup({ members: memberIds, groupName, message: text }, agents, files);
+  // Re-read the roster: it now has the new group.
+  return result(
+    { sent: true, created: true, group: s.groupName, groupId: s.group, members: members.map((b) => b.name), sentMessage: s.sentMessage,
+      message: `Created ${s.groupName} and sent your message.` },
+    await conversationCard(await listAgents(), { group: s.group }, {}, s.sentMessage, true),
+  );
+}
 
 // ── WRITE: grokbot_card_send — the card composer's send, NO host confirmation ──
 // The one tool that sends. The manifest entry has no `confirmation` block, so
@@ -1137,6 +1128,7 @@ server.registerTool(
       group: z.string().optional().describe("Group thread — the existing group's ID. Omit with `members` for a new group."),
       members: z.union([z.array(z.string()), z.string()]).optional().describe("Group thread — member bot IDs (edited on the card)."),
       groupName: z.string().optional().describe("Group thread — the (edited) group name."),
+      newGroup: z.boolean().optional().describe("New-group pane that voice opened with newGroup: always create a new group."),
       message: z.string().optional().describe("The text the user typed in the card."),
       attachments: z.array(z.object({ path: z.string(), name: z.string() })).optional()
         .describe("Files already uploaded with grokbot_card_upload: the path each returned and its name."),
@@ -1144,7 +1136,7 @@ server.registerTool(
         .describe("Files Grok Bot is holding for a drafted voice message: the ids the card was opened with."),
     },
   },
-  async (args: { bot?: string; group?: string; members?: string | string[]; groupName?: string; message?: string; attachments?: SentAttachment[]; heldFiles?: string[] }) =>
+  async (args: { bot?: string; group?: string; members?: string | string[]; groupName?: string; newGroup?: boolean; message?: string; attachments?: SentAttachment[]; heldFiles?: string[] }) =>
     handle("grokbot_card_send", () =>
       args.bot !== undefined
         ? performSend(args.bot, args.message, args.attachments ?? [], args.heldFiles ?? [])
@@ -1296,16 +1288,27 @@ server.registerTool(
 // Saves member/name edits (or creates the group on first send) and sends once.
 // The card that sent stays open: an existing group's chat refreshes, and a new
 // group's pane becomes that group's chat from the returned id.
-async function performGroupSend(args: { group?: string; members?: string | string[]; groupName?: string; message?: string; attachments?: SentAttachment[] }) {
-  const s = await sendToGroup(args, await listAgents());
+async function performGroupSend(args: MessageArgs & { attachments?: SentAttachment[]; heldFiles?: string[] }) {
+  const agents = await listAgents();
+  // A drafted voice message's notch files (Ask before sending, VOS-1672): held
+  // for that existing group, or for a new group's exact bots.
+  const heldIds = args.heldFiles ?? [];
+  let files: ReturnType<typeof notchAttachments> = [];
+  if (heldIds.length) {
+    const { existing, memberIds } = resolveMessageGroup(args, agents);
+    files = heldFiles.get(existing ? existing.id : newGroupHoldKey(memberIds), heldIds);
+  }
+  const s = await sendToGroup(args, agents, files);
+  heldFiles.release(heldIds);
   // The card that sent keeps going: a new group's pane turns into that group's
   // chat from the returned id, name and members.
   return result({ sent: true, group: s.group, groupName: s.groupName, members: s.members, created: s.created,
     sentMessage: s.sentMessage, message: `Sent your message to ${s.groupName}.` });
 }
 
-/** Save member/name edits (or create the group) and send once. */
-async function sendToGroup(args: { group?: string; members?: string | string[]; groupName?: string; message?: string; attachments?: SentAttachment[] }, agents: Agent[], files: ReturnType<typeof notchAttachments> = []) {
+/** Save the card's member/name edits (or create the group) and send once.
+ * Voice never edits a group: it only creates a new one (VOS-1672). */
+async function sendToGroup(args: MessageArgs & { attachments?: SentAttachment[] }, agents: Agent[], files: ReturnType<typeof notchAttachments> = []) {
   const { existing, memberIds, bots, sameSet } = resolveMessageGroup(args, agents);
   const message = args.message?.trim() ?? "";
   const name = args.groupName?.trim() ?? existing?.name ?? "";
@@ -1321,74 +1324,9 @@ async function sendToGroup(args: { group?: string; members?: string | string[]; 
     target = await createGroup(savedName, memberIds);
     if (!target?.id) throw new IntegrationError("upstream", "The group was not created.");
   }
-  await sendPrompt(target.id, message, files.length ? await uploadNotchFiles(target.id, files) : attachments);
+  await sendPrompt(target.id, message, [...attachments, ...(files.length ? await uploadNotchFiles(target.id, files) : [])]);
   return { group: target.id, groupName: savedName, members: memberIds, created: !existing, sentMessage: message };
 }
-
-// ── WRITE: grokbot_group — voice sends at once, then opens the group chat ──
-// With a message, an existing group (by name, or the same member set) or a new
-// one with at least two bots gets it at once: spoken member/name edits are
-// saved, a new group is created, and the card opens on that group's chat with
-// the message flying into its avatars. Without a message, or with too few bots
-// for a new group, it only opens the pane (a new group's is created on the
-// card's first send).
-server.registerTool(
-  "grokbot_group",
-  {
-    title: "Message a group chat",
-    description: GROUP_DESCRIPTION,
-    inputSchema: {
-      confirmationContext: z.string().optional().describe(CONTEXT_DESCRIPTION),
-      files: notchFileRefs,
-      group: z.string().optional().describe("An existing group's name as the user said it, or its exact id from a card. Omit for a new group."),
-      members: z.union([z.array(z.string()), z.string()]).optional()
-        .describe("Bots to include, as names the user said or exact ids. Omit to use an existing group's members, or to choose members in the card."),
-      groupName: z.string().optional().describe("The new or edited group name, composed as the user would type it. Omit to preserve an existing name; leave empty to name a new group in the card."),
-      message: z.string().optional().describe("The message to send, written TO the group the way the user would type it: lead-in commands removed, reported speech made direct."),
-    },
-  },
-  async (args: MessageArgs & { files?: string[] }, extra) =>
-    handle("grokbot_group", async () => {
-      const agents = await listAgents();
-      const { existing, memberIds, sameSet } = resolveMessageGroup(args, agents);
-      const draft = tidySpoken(args.message ?? "");
-      const files = notchAttachments(args.files, extra?._meta);
-      if (files.length && !existing && memberIds.length < 2) throw new IntegrationError("not_found", "Choose at least two bots before sending a file to a new group.");
-      if ((draft || files.length) && (existing || memberIds.length >= 2)) {
-        // Read BEFORE sending (see grokbot_send). A new group has no history.
-        const tail = existing ? await transcriptTail(existing.id, 20) : {};
-        const s = await sendToGroup({ ...args, message: draft }, agents, files);
-        // Re-read the roster: it now has the new group, or the saved edits.
-        return result(
-          { sent: true, group: s.groupName, members: s.members, created: s.created, sentMessage: s.sentMessage,
-            message: `${s.created ? `Created ${s.groupName} and sent` : "Sent"} your message${s.created ? "" : ` to ${s.groupName}`}.` },
-          await conversationCard(await listAgents(), { group: s.group }, tail, s.sentMessage, true),
-        );
-      }
-      if (existing) {
-        // Spoken member/name changes open as pending edits on the group's pane;
-        // the card's send saves them (performGroupSend) before it sends.
-        const members = sameSet(existing.memberIds ?? [], memberIds) ? undefined : memberIds;
-        const newName = args.groupName?.trim();
-        const groupName = newName && newName !== existing.name ? newName : undefined;
-        const edits = [members && "members", groupName && "name"].filter(Boolean).join(" and ");
-        const tail = await transcriptTail(existing.id, 20);
-        return result(
-          { opened: true, sent: false, group: existing.name, draft,
-            ...(members ? { members } : {}), ...(groupName ? { groupName } : {}),
-            message: `Opened ${existing.name}.${edits ? ` The new ${edits} save when you send.` : ""}` },
-          await conversationCard(agents, { group: existing.id, ...(members ? { members } : {}), ...(groupName ? { groupName } : {}) }, tail, draft),
-        );
-      }
-      const name = args.groupName?.trim() ?? "";
-      const ready = draft ? " Your message is in the box: add at least two bots, then press send." : "";
-      return result(
-        { opened: true, sent: false, newGroup: true, members: memberIds, draft,
-          message: `Opened a new group${name ? ` called ${name}` : ""}. Pick members if needed.${ready}` },
-        await conversationCard(agents, { members: memberIds, ...(name ? { groupName: name } : {}) }, {}, draft),
-      );
-    }),
-);
 
 // ── READ: view_bot_desktop_live (live screen of the bot's computer) ──────────
 server.registerTool(
@@ -1574,7 +1512,7 @@ server.registerTool(
     }),
 );
 
-registerToolHooks(server, rosterCache);
+registerToolHooks(server);
 await server.connect(new StdioServerTransport());
 
 // Exit when the host goes away. The background loops below (automation watch,

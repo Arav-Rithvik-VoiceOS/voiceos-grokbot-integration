@@ -1,38 +1,39 @@
 import { IntegrationError, normalize, type Agent, type TranscriptEntry } from "./client.ts";
 import { CONNECT_TYPES, entryState } from "./requestState.ts";
 
-export const PREPARE_DESCRIPTION = "Use FIRST to verify the recipients of a group send against the live roster: an existing group, or two or more bots for a new group. Pass names exactly as spoken. Respect the recipients returned by this tool. If it asks which bot or group, ask the user and stop. This tool does not send anything. Not for a message to one bot: that is grokbot_send with a botId.";
 // Two surfaces, like the official Claude Code and Manus integrations:
 // - SEND_DESCRIPTION is the short plain text the USER reads in the tool list.
 //   scripts/build-intents.ts copies it into voiceos.integration.json.
 // - SEND_MODEL_DESCRIPTION is the routing text the MODEL reads (when to call it,
 //   how to write the message). server.src.ts registers it on the MCP tool. It
 //   holds no bot list: the model gets the bots from get_grokbots (VOS-1672).
-export const SEND_DESCRIPTION = "Ask or tell one of your bots something. Its chat opens so you can keep talking.";
-export const SEND_MODEL_DESCRIPTION = "Message one Grok Bot and open its live chat. The user's own setting decides whether the message is sent now or drafted in the chat for them to review: tell the user exactly what the result says, and never say a drafted message was sent. Use when the user asks to send, tell, ask, or give a task to one bot. First call get_grokbots to get the user's bots (it shows nothing to the user). Then set botId to the exact id of one bot from its result, and only when the user's words and/or the conversation make that bot clear. Use the bot's description, role, name, and your context as aid to help choose which bot the user is referring to. If you are not sure which bot to choose, never guess: set botId to \"unsure\". Just because the user says a name that correlates with one of the bots does not always mean they want to send that bot a message - look at what they are asking and choose a bot accordingly - it is better to enter \"unsure\" than the wrong bot. Then the bot list opens with the message waiting in its box, the user taps the bot, and nothing is sent. Write the message to the bot, keeping the user's meaning and full task. Two or more bots addressed together (\"tell Jasper and Finch ...\") are a group message: use grokbot_prepare_message with those members, then grokbot_group, never this tool.";
-/** get_grokbots: the bot list for grokbot_send only. It shows nothing, so the
- * model must never use it to answer the user about their bots (VOS-1672). */
+export const SEND_DESCRIPTION = "Message one of your bots or a group. Its chat opens so you can keep talking.";
+export const SEND_MODEL_DESCRIPTION = "Message one Grok Bot, or a group of bots, and open the live chat. The user's own setting decides whether the message is sent now or drafted in the chat for them to review: tell the user exactly what the result says, and never say a drafted message was sent. Use when the user asks to send, tell, ask, or give a task to one bot, to several bots together, or to a group chat. First call get_grokbots to get the user's bots and groups (it shows nothing to the user). Then set recipientIds to exact ids from its result, and only when the user's words and/or the conversation make the recipients clear: one bot's id, one group's id, or the ids of two or more bots addressed together (\"tell Jasper and Finch ...\"). Two or more bot ids go to the group that has exactly those bots, or to a new group if none does. Use the descriptions, roles, names, members, and your context as aid to choose. If you are not sure who the user means, never guess: set recipientIds to [\"unsure\"]. Just because the user says a name that correlates with a bot or group does not always mean they want to message it - look at what they are asking and choose accordingly - it is better to enter \"unsure\" than the wrong recipient. If the user names a group that is not in get_grokbots's result (\"send this to Team X\"), set [\"unsure\"]. Then the bot list opens with the message waiting in its box, the user taps the recipient, and nothing is sent. Set newGroup to true only when the user asks for a new group; then give two or more bot ids, and groupName only if the user said a name. VoiceOS cannot add or remove group members or rename a group yet: if the user asks for that, honestly say VoiceOS can't do that yet, and never use this tool to try. If the result asks which group, ask the user and stop. Write the message to the recipients, keeping the user's meaning and full task.";
+/** get_grokbots: the bot and group list for grokbot_send only. It shows
+ * nothing, so the model must never use it to answer the user about their bots
+ * (VOS-1672). */
 export const GET_BOTS_TOOL = "get_grokbots";
-export const GET_BOTS_DESCRIPTION = "Internal step for grokbot_send only. Returns the signed-in account's bots as data (id, name, role, description) so you can choose grokbot_send's botId. Use when the user asks to send, tell, ask, or give a task to one bot: call this first, then call grokbot_send. It shows nothing to the user. Never use it when the user asks to see, list, or know about their bots: use grokbot_list for that. Not for group messages.";
+export const GET_BOTS_DESCRIPTION = "Internal step for grokbot_send only. Returns the signed-in account's bots (id, name, role, description) and group chats (id, name, memberIds) as data so you can choose grokbot_send's recipientIds. Use when the user asks to send, tell, ask, or give a task to one bot, several bots, or a group: call this first, then call grokbot_send. It shows nothing to the user. Never use it when the user asks to see, list, or know about their bots or groups: use grokbot_list for that.";
 /** grokbot_list: the roster card for the user. Never a step before a send. */
-export const LIST_DESCRIPTION = "Show the user every Grok Bot teammate and group chat on one card in the notch. Use when the user asks to see, list, or know what bots or group chats they have. Never call it as a step before messaging a bot: to choose a bot for grokbot_send, use get_grokbots, which shows nothing.";
-export const SEND_ADDRESSED_AS_DESCRIPTION = "Fill this first. Break down the request: who is the user asking to RECEIVE this message, and how do you know? The bot may be named, implied by a follow-up or the conversation, or the one bot whose role or description clearly fits the task. Say which. A name that only appears inside the task (e.g. \"draft a message to Jerome\") is part of the task, not the recipient. If the user only says something general like \"Grok Bot\" or \"my bot\", say that no bot is chosen.";
-export const SEND_TASK_DESCRIPTION = "Fill this second. What the user wants that recipient to do, in a few words. Names mentioned inside the task (e.g. \"draft a message to Jerome\") belong here, not in addressedAs.";
-export const SEND_BOT_ID_DESCRIPTION = "Fill this third. The exact id, copied as it is, of the one bot your breakdown in addressedAs points to. If the breakdown does not point to exactly one bot, set \"unsure\". Never a name, a group, or a guess.";
-/** botId's special value: the model is not sure which bot, so the bot list
+export const LIST_DESCRIPTION = "Show the user every Grok Bot teammate and group chat on one card in the notch. Use when the user asks to see, list, or know what bots or group chats they have. Never call it as a step before messaging a bot: to choose recipients for grokbot_send, use get_grokbots, which shows nothing.";
+export const SEND_ADDRESSED_AS_DESCRIPTION = "Fill this first. Break down the request: who is the user asking to RECEIVE this message (one bot, one group, or several bots together), and how do you know? A recipient may be named, implied by a follow-up or the conversation, or the one bot or group whose role, description or members clearly fit the task. Say which. A name that only appears inside the task (e.g. \"draft a message to Jerome\") is part of the task, not the recipient. If the user only says something general like \"Grok Bot\" or \"my bot\", say that no recipient is chosen.";
+export const SEND_TASK_DESCRIPTION = "Fill this second. What the user wants the recipients to do, in a few words. Names mentioned inside the task (e.g. \"draft a message to Jerome\") belong here, not in addressedAs.";
+export const SEND_RECIPIENT_IDS_DESCRIPTION = "Fill this third. Exact ids from get_grokbots, copied as they are, of the recipients your breakdown in addressedAs points to: one bot id, one group id, or two or more bot ids. Never mix a group id with bot ids. If the breakdown does not point to clear recipients, set [\"unsure\"]. Never a name or a guess.";
+export const SEND_NEW_GROUP_DESCRIPTION = "True only when the user asks for a new group. It needs two or more bot ids, and the group is created only when the user presses Send in the chat. Omit otherwise.";
+export const SEND_MESSAGE_DESCRIPTION = "The message or task, written TO the recipients the way the user would type it: meaning kept, lead-in verbs like 'tell Piper to' dropped, reported speech made direct ('ask Piper how the test is going' → 'How's the test going?').";
+export const SEND_GROUP_NAME_DESCRIPTION = "Only with newGroup: the new group's name, only if the user said one. Omit to name it after its bots.";
+/** recipientIds' special value: the model is not sure who, so the bot list
  * opens with the message in the box and nothing is sent (VOS-1672). */
 export const UNSURE_BOT_ID = "unsure";
 /** The answer when files have no clear bot: voice must name it (VOS-1672). */
 export const FILES_NEED_BOT = "Which bot should get these files? Say its name.";
 /** The answer when a message has no clear bot: the list opens with it in the box. */
 export const MESSAGE_NEEDS_BOT = "Which bot should get this? Tap one in the notch: your message will be in its box.";
-export const GROUP_DESCRIPTION = "Send the user's message to a Grok Bot group chat right away (an existing group, or a new one created from two or more named bots), then open that group's live chat. Use when the user asks to message several bots or a group. Spoken member or name changes are saved before it sends. Without a message, or with fewer than two bots for a new group, it only opens the group pane. Use AFTER grokbot_prepare_message succeeds for this request, copying its returned args including resolved group/member IDs, and adding the message. Never call after a missing or ambiguous recipient lookup.";
 export const THREAD_DESCRIPTION = "Read what one Grok Bot teammate said, found, or did. Use for ANY question about a bot's messages or results: what it said, summarize its work, answer a question from it, or draft something from it. Returns the message text in `thread`; read it and do what the user asked in your own words. Never use this only to open or show a chat: for \"open my Grok Bot\" or \"open Jarvis's chat\" use grokbot_show, which opens the card in the notch. Set show only when the user asks to see the conversation along with a question about it. Accounts a bot needs (Gmail, Google Calendar, Slack, …) cannot be connected by voice or in VoiceOS: tell the user to press \"Open in Grok Bot\" on that request in the bot's card, or open the bot's chat in the Grok Bot app, and connect it there.";
 // The card composer's send — the ONLY tool that sends a message. It has no
 // confirmation block: the user typed the text and pressed send inside the card,
 // which is the approval. The model must not pick it.
-export const CARD_SEND_DESCRIPTION = "Internal — called only by the Grok Bot card's message box, never by voice. Do not call this tool; for a spoken request use grokbot_send or grokbot_group.";
-export const CONTEXT_DESCRIPTION = "Internal: copy confirmationContext unchanged from the successful grokbot_prepare_message result, if present. Never compose it yourself.";
+export const CARD_SEND_DESCRIPTION = "Internal — called only by the Grok Bot card's message box, never by voice. Do not call this tool; for a spoken request use grokbot_send.";
 
 /** A spoken message goes out at once, with no box to fix it in, so tidy what
  * the voice layer hands over: a capital first letter and end punctuation (a
@@ -72,9 +73,9 @@ export function spokenNames(bot: Agent): string[] {
   return [...new Set([bot.name, personal, ...aliases])].filter(Boolean);
 }
 
-/** A group, or a group member, by exact ID or by the name the user said.
- * Group sends and the card's own sends use it; a 1:1 voice send takes an exact
- * botId instead (VOS-1672). */
+/** A bot or group by exact ID, or by a name. The card's own sends and the
+ * other tools (show, thread, ...) use it. grokbot_send never does: voice sends
+ * take exact ids only (pickRecipients, VOS-1672). */
 export function resolveMessageRecipient(value: string, agents: Agent[]): Agent {
   const token = value.trim();
   const byId = agents.find(a => a.id === token);
@@ -101,22 +102,65 @@ export interface MessageArgs {
   members?: string | string[];
   groupName?: string;
   message?: string;
+  /** The card's new-group pane that voice opened with newGroup: always create
+   * a new group, even if one already has the same bots (VOS-1672). */
+  newGroup?: boolean;
 }
 
+const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every(id => b.includes(id));
+
+/** The card's group sends: an existing group by id, or members for a new one. */
 export function resolveMessageGroup(args: MessageArgs, agents: Agent[]) {
   const groups = agents.filter(a => a.isGroup);
   const bots = agents.filter(a => !a.isGroup);
-  const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every(id => b.includes(id));
   let existing = args.group !== undefined ? resolveMessageRecipient(args.group, groups) : undefined;
   const tokens = args.members === undefined && existing ? existing.memberIds ?? []
     : (Array.isArray(args.members) ? args.members : String(args.members ?? "").split(",")).map(t => t.trim()).filter(Boolean);
   const memberIds = [...new Set(tokens.map(t => resolveMessageRecipient(t, bots).id))];
-  if (!existing && memberIds.length >= 2) {
+  if (!existing && !args.newGroup && memberIds.length >= 2) {
     const matches = groups.filter(a => sameSet(a.memberIds ?? [], memberIds));
     if (matches.length > 1) throw new IntegrationError("not_found", "More than one group has those bots. Name the group you want to message.");
     existing = matches[0];
   }
   return { existing, memberIds, bots, sameSet };
+}
+
+/** Who a voice send goes to, from the exact ids the model copied out of
+ * get_grokbots (VOS-1672). Only facts are checked, never the user's words:
+ * - one bot id: that bot;
+ * - one group id: that group;
+ * - two or more bot ids: the one group with exactly those bots, else a new
+ *   group; two or more such groups: ask which (nothing is sent);
+ * - newGroup: always a new group, and it needs two or more bot ids.
+ * Anything else ("unsure", an id that is not on this roster now, a group mixed
+ * with bots, newGroup with a group or fewer than two bots) is "unclear": the
+ * bot list opens and nothing is sent. */
+export type Recipients =
+  | { kind: "bot"; bot: Agent }
+  | { kind: "group"; group: Agent }
+  | { kind: "newGroup"; members: Agent[] }
+  | { kind: "whichGroup"; groups: Agent[] }
+  | { kind: "unclear" };
+
+export function pickRecipients(ids: string[] | undefined, agents: Agent[], newGroup = false): Recipients {
+  const wanted = [...new Set((ids ?? []).map(id => String(id).trim()).filter(Boolean))];
+  if (!wanted.length || wanted.includes(UNSURE_BOT_ID)) return { kind: "unclear" };
+  const picked = wanted.map(id => agents.find(a => a.id === id));
+  if (picked.some(a => !a)) return { kind: "unclear" };
+  const found = picked as Agent[];
+  if (found.some(a => a.isGroup)) return !newGroup && found.length === 1 ? { kind: "group", group: found[0] } : { kind: "unclear" };
+  if (newGroup) return found.length >= 2 ? { kind: "newGroup", members: found } : { kind: "unclear" };
+  if (found.length === 1) return { kind: "bot", bot: found[0] };
+  const same = agents.filter(a => a.isGroup && sameSet(a.memberIds ?? [], wanted));
+  if (same.length > 1) return { kind: "whichGroup", groups: same };
+  return same.length ? { kind: "group", group: same[0] } : { kind: "newGroup", members: found };
+}
+
+/** What grokbot_send answers when two or more groups have exactly the bots
+ * named: nothing is sent, and the model asks the user which group. */
+export function whichGroupQuestion(groups: Agent[]): string {
+  const labels = groups.map(g => `${g.name} (ID ${g.id})`).join(" or ");
+  return `More than one group has exactly these bots: ${labels}. Ask the user which group should get it. Nothing was sent.`;
 }
 
 // ── Thread text for the model ────────────────────────────────────────────────

@@ -26,12 +26,12 @@ if (!isDeepStrictEqual(server.hooks ?? {}, manifest.hooks ?? {})) {
 }
 
 // VoiceOS 0.2.41 toolRequiresConfirmation: server mode, then the user's
-// per-tool switch, then server.confirmTools, then annotations. Voice send/group
+// per-tool switch, then server.confirmTools, then annotations. Voice sends
 // only open a draft, and the card's send arrow is the one path that sends, so
 // NONE of them may ask: a confirmation card is frozen and would break the live
 // chat. Mode "all" forces every tool to ask — a user setting, so report it.
 const mode = config.integrationConfirmModes?.[`custom_mcp:${server.id}`] || "sensitive";
-for (const name of ["grokbot_send", "grokbot_group", "grokbot_card_send"]) {
+for (const name of ["grokbot_send", "grokbot_card_send"]) {
   const override = config.integrationToolConfirmOverrides?.[`${manifest.id}:${name}`];
   const requiresConfirmation = mode === "all" ? true : mode === "off" ? false
     : typeof override === "boolean" ? override : actual.includes(name);

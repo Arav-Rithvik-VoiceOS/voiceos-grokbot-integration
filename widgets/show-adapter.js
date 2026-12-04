@@ -328,7 +328,7 @@ function gbLaunch(text,localId,id){const c=$('#chat'),a=$('.hd .av',c);if(a)Moti
 /* New group: the same chat pane, before the group exists. Tap the avatars to pick bots, name it, and the
    first send creates it (grokbot_card_send with members + groupName); the pane then becomes that group's
    live chat. The pane itself is remembered, so a reopened notch comes back to it. */
-function gbOpenNew(o){lcClose();const c=$('#chat');gbNew={members:[...new Set(o.members||[])],name:o.groupName||'',open:false,busy:false};
+function gbOpenNew(o){lcClose();const c=$('#chat');gbNew={members:[...new Set(o.members||[])],name:o.groupName||'',open:false,busy:false,forceNew:!!o.newGroup};
  c.style.setProperty('--bot','#777777');c.style.setProperty('--bot-ink','#fff');
  c.innerHTML='<div class="hd chat-hd"><button class="back" id="back" aria-label="Back"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg></button>'
   +'<div class="mid"><div class="pill"><button class="stack gb-pick" id="gb-pick" aria-label="Choose bots"></button><div class="grow"><input class="gb-gname" id="gb-gname" placeholder="Name this group" autocomplete="off" maxlength="80"></div></div></div></div><div class="sys gb-count" id="gb-count"></div>'
@@ -343,8 +343,9 @@ function gbOpenNew(o){lcClose();const c=$('#chat');gbNew={members:[...new Set(o.
  input.addEventListener('input',()=>{lcDrafts.set('new',input.value);gbSaveDrafts()});
  $('#gb-pick',c).onclick=()=>{gbNew.open=!gbNew.open;gbDrawNew()};
  $('#back',c).onclick=()=>{gbNew=null;gbPut({pane:null});$('#panes').classList.remove('open')};
- wireComposer(c,()=>{});gbNew.root=c;gbDrawNew();gbSaveNew()}
-function gbSaveNew(){if(gbNew)gbPut({pane:{members:gbNew.members,groupName:gbNew.name}})}
+ wireComposer(c,()=>{});gbNew.root=c;gbShowHeld(c,'new');gbDrawNew();gbSaveNew()}
+// forceNew: voice asked for a new group (VOS-1672), so Send creates one even if a group already has these bots.
+function gbSaveNew(){if(gbNew)gbPut({pane:{members:gbNew.members,groupName:gbNew.name,...(gbNew.forceNew?{newGroup:true}:{})}})}
 function gbDrawNew(){const c=$('#chat'),n=gbNew;if(!n)return;const picked=n.members.map(id=>botById(D,id));
  $('#gb-pick',c).innerHTML=picked.length?picked.map(b=>av(b,'mini')).join(''):'<span class="gb-plus">+</span>';
  $('#gb-count',c).textContent=picked.length?'New group · '+picked.map(b=>b.name).join(', '):'New group · tap + to add bots';
@@ -360,18 +361,22 @@ function gbNewSend(v){const n=gbNew,c=$('#chat'),input=$('#msg',c),sb=$('.send',
  const b=document.createElement('div');b.className='bubble me fade-in';b.textContent=v;b.dataset.lc='gb-first';list.appendChild(b);list.scrollTop=list.scrollHeight;
  gbLaunch(v,'gb-first','');
  const members=n.members.slice(),groupName=n.name.trim();
- invoke('grokbot_card_send',{members,groupName,message:v})
+ // A drafted voice message's notch files (VOS-1672): Grok Bot holds them for exactly these bots and sends them itself.
+ const held=gbFiles.filter(f=>f.held).map(f=>f.held);
+ invoke('grokbot_card_send',{members,groupName,message:v,...(n.forceNew?{newGroup:true}:{}),...(held.length?{heldFiles:held}:{})})
   .then(r=>{let body=null;try{body=unpackResult(r)}catch(err){throw {status:'failed',error:err.message}}
    if(body&&body.deliveryUnknown)throw {status:'unknown'};
    if(!body||body.sent!==true||!body.group)throw {status:'failed',error:(body&&body.message)||'The group was not created.'};
    const g={id:body.group,name:body.groupName||groupName||'New group',members:body.members||members,time:'now',last:v,color:'#777777',shape:'blob'};
    D.groups=[...(D.groups||[]).filter(x=>x.id!==g.id),g];render(D);gbPut({madeGroups:[...(gbGet().madeGroups||[]).filter(x=>x.id!==g.id),g]});
    D.threads=D.threads||{};D.threads[g.id]=[{id:'lc-local-first-'+Date.now().toString(36),from:'me',text:v,timestampMs:Date.now(),local:'sent'}];
-   lcDrafts.delete('new');gbSaveDrafts();gbSaveThread(g.id,D.threads[g.id],undefined);
+   lcDrafts.delete('new');gbSaveDrafts();gbSaveThread(g.id,D.threads[g.id],undefined);if(held.length)gbDropHeld(held);
    lcGroup=g.id;openChat(gbGroupRef(g));if(lcPane)lcPane.live.hurry()})
   .catch(err=>{if(!gbNew)return;const st=err&&err.status;n.busy=false;
-   if(st==='unknown'){n.say('Not confirmed. Check Grok Bot before sending again.',true);return}
+   if(st==='unknown'){if(held.length){gbClearFiles(c,gbFiles.filter(f=>f.held));gbDropHeld(held)}n.say('Not confirmed. Check Grok Bot before sending again.',true);return}
    b.remove();input.disabled=false;if(!input.value.trim()){input.value=v;lcDrafts.set('new',v);gbSaveDrafts()}sb.disabled=!input.value.trim();
+   const why=String((err&&(err.error||err.message))||'');
+   if(held.length&&why.includes(GB_HELD_GONE)){gbClearFiles(c,gbFiles.filter(f=>f.held));gbDropHeld(held);n.say(why,true);return}
    n.say(((st==='cancelled'?'':(err&&(err.error||err.message))||'')+' Not sent. Your message is back in the box.').trim(),true)})}
 
 /* Existing group: the header's avatars and name are its editor, like the new-group pane's. Edits stay

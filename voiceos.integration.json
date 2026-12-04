@@ -102,7 +102,7 @@
       "name": "grokbot_list",
       "title": "List bots",
       "hidePermissionToggle": true,
-      "description": "Show the user every Grok Bot teammate and group chat on one card in the notch. Use when the user asks to see, list, or know what bots or group chats they have. Never call it as a step before messaging a bot: to choose a bot for grokbot_send, use get_grokbots, which shows nothing.",
+      "description": "Show the user every Grok Bot teammate and group chat on one card in the notch. Use when the user asks to see, list, or know what bots or group chats they have. Never call it as a step before messaging a bot: to choose recipients for grokbot_send, use get_grokbots, which shows nothing.",
       "inputSchema": {
         "type": "object",
         "properties": {}
@@ -113,7 +113,7 @@
       "name": "get_grokbots",
       "title": "Find bot for message",
       "hidePermissionToggle": true,
-      "description": "Internal step for grokbot_send only. Returns the signed-in account's bots as data (id, name, role, description) so you can choose grokbot_send's botId. Use when the user asks to send, tell, ask, or give a task to one bot: call this first, then call grokbot_send. It shows nothing to the user. Never use it when the user asks to see, list, or know about their bots: use grokbot_list for that. Not for group messages.",
+      "description": "Internal step for grokbot_send only. Returns the signed-in account's bots (id, name, role, description) and group chats (id, name, memberIds) as data so you can choose grokbot_send's recipientIds. Use when the user asks to send, tell, ask, or give a task to one bot, several bots, or a group: call this first, then call grokbot_send. It shows nothing to the user. Never use it when the user asks to see, list, or know about their bots or groups: use grokbot_list for that.",
       "inputSchema": {
         "type": "object",
         "properties": {}
@@ -168,64 +168,43 @@
       "visibility": "agent"
     },
     {
-      "name": "grokbot_prepare_message",
-      "title": "Check message recipients",
-      "hidePermissionToggle": true,
-      "description": "Use FIRST to verify the recipients of a group send against the live roster: an existing group, or two or more bots for a new group. Pass names exactly as spoken. Respect the recipients returned by this tool. If it asks which bot or group, ask the user and stop. This tool does not send anything. Not for a message to one bot: that is grokbot_send with a botId.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "group": {
-            "type": "string",
-            "description": "An existing group's name as the user said it, or its ID."
-          },
-          "members": {
-            "anyOf": [
-              {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "description": "Group members as the user said them, or their IDs."
-          },
-          "groupName": {
-            "type": "string",
-            "description": "A new group name, composed as the user would type it."
-          }
-        },
-        "required": []
-      },
-      "visibility": "agent"
-    },
-    {
       "name": "grokbot_send",
       "title": "Message a bot",
       "hidePermissionToggle": true,
       "uiCallable": true,
-      "description": "Ask or tell one of your bots something. Its chat opens so you can keep talking.",
+      "description": "Message one of your bots or a group. Its chat opens so you can keep talking.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "addressedAs": {
             "type": "string",
-            "description": "Fill this first. Break down the request: who is the user asking to RECEIVE this message, and how do you know? The bot may be named, implied by a follow-up or the conversation, or the one bot whose role or description clearly fits the task. Say which. A name that only appears inside the task (e.g. \"draft a message to Jerome\") is part of the task, not the recipient. If the user only says something general like \"Grok Bot\" or \"my bot\", say that no bot is chosen."
+            "description": "Fill this first. Break down the request: who is the user asking to RECEIVE this message (one bot, one group, or several bots together), and how do you know? A recipient may be named, implied by a follow-up or the conversation, or the one bot or group whose role, description or members clearly fit the task. Say which. A name that only appears inside the task (e.g. \"draft a message to Jerome\") is part of the task, not the recipient. If the user only says something general like \"Grok Bot\" or \"my bot\", say that no recipient is chosen."
           },
           "task": {
             "type": "string",
-            "description": "Fill this second. What the user wants that recipient to do, in a few words. Names mentioned inside the task (e.g. \"draft a message to Jerome\") belong here, not in addressedAs."
+            "description": "Fill this second. What the user wants the recipients to do, in a few words. Names mentioned inside the task (e.g. \"draft a message to Jerome\") belong here, not in addressedAs."
           },
-          "botId": {
+          "recipientIds": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20,
+            "items": {
+              "type": "string"
+            },
+            "description": "Fill this third. Exact ids from get_grokbots, copied as they are, of the recipients your breakdown in addressedAs points to: one bot id, one group id, or two or more bot ids. Never mix a group id with bot ids. If the breakdown does not point to clear recipients, set [\"unsure\"]. Never a name or a guess."
+          },
+          "newGroup": {
+            "type": "boolean",
+            "description": "True only when the user asks for a new group. It needs two or more bot ids, and the group is created only when the user presses Send in the chat. Omit otherwise."
+          },
+          "groupName": {
             "type": "string",
-            "description": "Fill this third. The exact id, copied as it is, of the one bot your breakdown in addressedAs points to. If the breakdown does not point to exactly one bot, set \"unsure\". Never a name, a group, or a guess."
+            "maxLength": 80,
+            "description": "Only with newGroup: the new group's name, only if the user said one. Omit to name it after its bots."
           },
           "message": {
             "type": "string",
-            "description": "The message or task, written TO the bot the way the user would type it: meaning kept, lead-in verbs like 'tell Piper to' dropped, reported speech made direct ('ask Piper how the test is going' → 'How's the test going?'). Send a long task whole, with its line breaks."
+            "description": "The message or task, written TO the recipients the way the user would type it: meaning kept, lead-in verbs like 'tell Piper to' dropped, reported speech made direct ('ask Piper how the test is going' → 'How's the test going?')."
           },
           "files": {
             "type": "array",
@@ -245,7 +224,7 @@
       "title": "Send from the bot card",
       "hidePermissionToggle": true,
       "uiCallable": true,
-      "description": "Internal — called only by the Grok Bot card's message box, never by voice. Do not call this tool; for a spoken request use grokbot_send or grokbot_group.",
+      "description": "Internal — called only by the Grok Bot card's message box, never by voice. Do not call this tool; for a spoken request use grokbot_send.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -305,6 +284,10 @@
               "type": "string"
             },
             "description": "Files Grok Bot is holding for a drafted voice message: the ids the card was opened with."
+          },
+          "newGroup": {
+            "type": "boolean",
+            "description": "New-group pane that voice opened with newGroup: always create a new group."
           }
         },
         "required": []
@@ -500,59 +483,6 @@
             }
           ]
         }
-      },
-      "visibility": "agent"
-    },
-    {
-      "name": "grokbot_group",
-      "title": "Message a group chat",
-      "hidePermissionToggle": true,
-      "uiCallable": true,
-      "description": "Send the user's message to a Grok Bot group chat right away (an existing group, or a new one created from two or more named bots), then open that group's live chat. Use when the user asks to message several bots or a group. Spoken member or name changes are saved before it sends. Without a message, or with fewer than two bots for a new group, it only opens the group pane. Use AFTER grokbot_prepare_message succeeds for this request, copying its returned args including resolved group/member IDs, and adding the message. Never call after a missing or ambiguous recipient lookup.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "confirmationContext": {
-            "type": "string",
-            "description": "Internal: copy confirmationContext unchanged from the successful grokbot_prepare_message result, if present. Never compose it yourself."
-          },
-          "group": {
-            "type": "string",
-            "description": "An existing group's name as the user said it, or its exact id from a card. Omit for a new group."
-          },
-          "members": {
-            "anyOf": [
-              {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "description": "Bots to include, as names the user said or exact ids. Omit to use an existing group's members, or to choose members in the card."
-          },
-          "groupName": {
-            "type": "string",
-            "description": "The new or edited group name, composed as the user would type it. Omit to preserve an existing name; leave empty to name a new group in the card."
-          },
-          "message": {
-            "type": "string",
-            "description": "The message to send, written TO the group the way the user would type it: lead-in commands removed, reported speech made direct."
-          },
-          "files": {
-            "type": "array",
-            "maxItems": 4,
-            "items": {
-              "type": "string",
-              "pattern": "^attached_file_\\d+$"
-            },
-            "description": "To send files attached to this VoiceOS request, put their attached_file_N references here. Include only the files the user wants sent, up to four files of 4 MB each. Never put paths or attachment references in the message instead."
-          }
-        },
-        "required": []
       },
       "visibility": "agent"
     },

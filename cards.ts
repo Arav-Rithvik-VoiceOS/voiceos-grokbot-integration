@@ -576,8 +576,9 @@ const slimRoster = <B extends ReturnType<typeof toBot> & { pinned?: true; main?:
 // An existing group may carry pending edits (members, name) the card starts with;
 // they save on the card's next send. `newSince` (epoch ms, from a reply
 // notification's Open) draws a "New messages" line above the first bot message
-// newer than it.
-export type ShowOpen = { bot: string; screen?: boolean; newSince?: number } | { group: string; members?: string[]; groupName?: string; newSince?: number } | { members: string[]; groupName?: string };
+// newer than it. A new-group pane with `newGroup` (voice asked for a new group)
+// always creates one on Send, even if a group already has those bots (VOS-1672).
+export type ShowOpen = { bot: string; screen?: boolean; newSince?: number } | { group: string; members?: string[]; groupName?: string; newSince?: number } | { members: string[]; groupName?: string; newGroup?: true };
 
 /** show.html — roster (+ groups), and the one conversation surface. `threads`
  * is a per-conversation recent-message map (id → CardItems, bots and groups) so
