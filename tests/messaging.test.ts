@@ -197,7 +197,7 @@ test("asking for a bot's screen opens the roster card on its screen pane", async
     viewerUrl: "https://pod.cursorvm.com/vnc.html",
   };
 
-  const r = await call("view_bot_desktop_live", { bot: "Piper" });
+  const r = await call("view_bot_desktop_live", { bot: "p" });
   const html = r._voiceos_glance.blocks[0].html;
   const manifest = await Bun.file(new URL("../voiceos.integration.json", import.meta.url)).json();
   const tool = manifest.tools.find((candidate: any) => candidate.name === "grokbot_open_computer_window");
@@ -227,6 +227,27 @@ test("an exact bot id sends to that bot even when two bots share its name", asyn
   expect((await call("grokbot_send", { recipientIds: ["j2"], message: "Hello" })).botId).toBe("j2");
   expect((await call("grokbot_card_send", { bot: "j", message: "Hello" })).botId).toBe("j");
   expect(writes).toEqual([["send", "j2", "Hello."], ["send", "j", "Hello"]]);
+});
+test("show, read and live screen take only an exact id: a name, part of a name or \"unsure\" finds nothing (VOS-1672)", async () => {
+  desktopProbe = { live: false };
+  for (const bot of ["Piper", "piper", "Pip", "Study group", "unsure", "missing-id", ""]) {
+    for (const tool of ["grokbot_show", "grokbot_thread", "view_bot_desktop_live"]) {
+      const r = await call(tool, { bot });
+      if (tool === "grokbot_show" && bot === "") { expect(r.isError).toBeFalsy(); continue; } // no bot: the roster
+      expect(r.isError).toBe(true);
+      expect(JSON.stringify(r)).toContain("Which bot");
+    }
+  }
+  // A group has no computer of its own: the live screen takes bot ids only.
+  expect((await call("view_bot_desktop_live", { bot: "g" })).isError).toBe(true);
+  expect((await call("grokbot_show", { bot: "g" })).isError).toBeFalsy();
+  expect((await call("grokbot_thread", { bot: "g" })).isError).toBeFalsy();
+  expect(writes).toEqual([]);
+});
+test("an exact id opens the right bot even when two bots share its name (VOS-1672)", async () => {
+  agents.push({ id: "j", name: "Jerome" }, { id: "j2", name: "Jerome" });
+  expect(cardData(await call("grokbot_show", { bot: "j2" })).args.open).toEqual({ bot: "j2" });
+  expect((await call("grokbot_thread", { bot: "j2" })).botId).toBe("j2");
 });
 test("a voice toggle flips one bot's Notify on updates switch, and skips a no-op write", async () => {
   const off = await call("grokbot_notifications", { bot: "piper", enabled: false });
@@ -405,7 +426,7 @@ test("a pending connect card reaches the model as where to connect; a connected 
     { kind: "send-message", message: { type: "connector", connector: "Gmail" }, id: "c1" },
     { kind: "send-message", message: { type: "connector", connector: "Google Calendar", variant: "connected" }, id: "c2" },
   ];
-  const r = await call("grokbot_thread", { bot: "Piper" });
+  const r = await call("grokbot_thread", { bot: "p" });
   expect(r.thread).toHaveLength(1);
   expect(r.thread[0].text).toContain("connect Gmail");
   expect(r.thread[0].text).toContain("Open in Grok Bot");
@@ -417,7 +438,7 @@ test("reading a thread gives the model the message text and no card by default",
     { kind: "send-message", message: { type: "text", content: "Math: page 42, due Friday." }, id: "3", timestampMs: 2_000 },
     { kind: "message", role: "user", fromAgent: { id: "f", name: "Finch" }, content: "I can help too.", id: "4" },
   ];
-  const r = await call("grokbot_thread", { bot: "Piper" });
+  const r = await call("grokbot_thread", { bot: "p" });
   expect(r).toMatchObject({ bot: "Piper", botId: "p" });
   expect(r._voiceos_glance).toBeUndefined();
   expect(r.thread).toEqual([
@@ -428,7 +449,7 @@ test("reading a thread gives the model the message text and no card by default",
   expect(r.truncated).toBe(false);
 });
 test("reading a thread shows the card only when the user asks to see it", async () => {
-  const r = await call("grokbot_thread", { bot: "Piper", show: true });
+  const r = await call("grokbot_thread", { bot: "p", show: true });
   expect(cardData(r).args.open).toEqual({ bot: "p" });
   expect(r.thread).toEqual([{ from: "user", text: "Earlier message" }]);
 });
@@ -446,7 +467,7 @@ test("saved bot IDs retain conversation identity after a rename and name reuse",
 });
 test("a long thread keeps the newest messages inside the size limit", async () => {
   tail = Array.from({ length: 6 }, (_, i) => ({ kind: "send-message", message: { content: `${i}:` + "x".repeat(4998) }, id: String(i) }));
-  const r = await call("grokbot_thread", { bot: "Piper" });
+  const r = await call("grokbot_thread", { bot: "p" });
   expect(r.truncated).toBe(true);
   expect(r.thread.map((m: any) => m.text).join("").length).toBeLessThanOrEqual(12000);
   expect(r.thread.at(-1).text.startsWith("5:")).toBe(true);
@@ -537,13 +558,13 @@ test("grokbot_list, the list_bots intent's own tool, returns the same roster as 
 });
 test("showing one bot opens its conversation on the roster card; a group opens in group mode", async () => {
   tailCursor = 8;
-  const one = await call("grokbot_show", { bot: "Piper" });
+  const one = await call("grokbot_show", { bot: "p" });
   expect(one.focus).toBe("Piper");
   expect(cardData(one).args.open).toEqual({ bot: "p" });
   expect(cardData(one).data.threads.p[0]).toMatchObject({ id: "old", from: "me", text: "Earlier message" });
   expect(cardData(one).data.nextBeforeSeqs.p).toBe(8);
   expect(one._voiceos_glance.blocks[0].html).toContain("<title>Your Bots</title>");
-  const group = await call("grokbot_show", { bot: "Study group" });
+  const group = await call("grokbot_show", { bot: "g" });
   expect(cardData(group).args.open).toEqual({ group: "g" });
   expect(cardData(group).data.threads.g[0]).toMatchObject({ id: "old" });
 });
@@ -569,7 +590,7 @@ test("the card snapshot returns roster shapes and card items without presentatio
   expect(await call("grokbot_card_snapshot", { bot: "missing" })).toMatchObject({ ok: false, message: expect.stringContaining("no longer available") });
 });
 test("reading a thread with show:true opens a group in group mode", async () => {
-  const r = await call("grokbot_thread", { bot: "Study group", show: true });
+  const r = await call("grokbot_thread", { bot: "g", show: true });
   expect(cardData(r).args.open).toEqual({ group: "g" });
 });
 test("a group named like a bot does not stop a send to that bot", async () => {
@@ -580,7 +601,7 @@ test("a group named like a bot does not stop a send to that bot", async () => {
 });
 test("showing one bot opens its conversation even when its history cannot be read", async () => {
   tailFails = true;
-  const r = await call("grokbot_show", { bot: "Piper" });
+  const r = await call("grokbot_show", { bot: "p" });
   expect(r.isError).toBeFalsy();
   expect(r).toMatchObject({ focus: "Piper", historyUnavailable: true });
   expect(cardData(r).args.open).toEqual({ bot: "p" });
@@ -588,7 +609,7 @@ test("showing one bot opens its conversation even when its history cannot be rea
   // an empty (failed-read) history for the focused bot leaves its key absent.
   expect(cardData(r).data.threads.p).toBeUndefined();
   tailFails = false;
-  expect((await call("grokbot_show", { bot: "Piper" })).historyUnavailable).toBeUndefined();
+  expect((await call("grokbot_show", { bot: "p" })).historyUnavailable).toBeUndefined();
 });
 
 const clickReminder = (actionId: string, data?: Record<string, unknown>) =>

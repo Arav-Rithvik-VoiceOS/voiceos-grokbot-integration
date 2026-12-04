@@ -13,7 +13,7 @@ export const SEND_MODEL_DESCRIPTION = "Message one Grok Bot, or a group of bots,
  * nothing, so the model must never use it to answer the user about their bots
  * (VOS-1672). */
 export const GET_BOTS_TOOL = "get_grokbots";
-export const GET_BOTS_DESCRIPTION = "Internal step for grokbot_send only. Returns the signed-in account's bots (id, name, role, description) and group chats (id, name, memberIds) as data so you can choose grokbot_send's recipientIds. Use when the user asks to send, tell, ask, or give a task to one bot, several bots, or a group: call this first, then call grokbot_send. It shows nothing to the user. Never use it when the user asks to see, list, or know about their bots or groups: use grokbot_list for that.";
+export const GET_BOTS_DESCRIPTION = "Internal step before any Grok Bot tool that needs a bot or group id: grokbot_send, grokbot_show, grokbot_thread and view_bot_desktop_live. Returns the signed-in account's bots (id, name, role, description) and group chats (id, name, memberIds) as data so you can pass their exact ids. Use when the user asks to send, tell, ask, or give a task to one bot, several bots, or a group, or names or means one bot or group to show, read, or watch: call this first, then call that tool. It shows nothing to the user. Never use it when the user asks to see, list, or know about their bots or groups: use grokbot_list for that.";
 /** grokbot_list: the roster card for the user. Never a step before a send. */
 export const LIST_DESCRIPTION = "Show the user every Grok Bot teammate and group chat on one card in the notch. Use when the user asks to see, list, or know what bots or group chats they have. Never call it as a step before messaging a bot: to choose recipients for grokbot_send, use get_grokbots, which shows nothing.";
 export const SEND_ADDRESSED_AS_DESCRIPTION = "Fill this first. Break down the request: who is the user asking to RECEIVE this message (one bot, one group, or several bots together), and how do you know? A recipient may be named, implied by a follow-up or the conversation, or the one bot or group whose role, description or members clearly fit the task. Say which. A name that only appears inside the task (e.g. \"draft a message to Jerome\") is part of the task, not the recipient. If the user only says something general like \"Grok Bot\" or \"my bot\", say that no recipient is chosen.";
@@ -25,11 +25,14 @@ export const SEND_GROUP_NAME_DESCRIPTION = "Only with newGroup: the new group's 
 /** recipientIds' special value: the model is not sure who, so the bot list
  * opens with the message in the box and nothing is sent (VOS-1672). */
 export const UNSURE_BOT_ID = "unsure";
+/** Tools that act on one bot or group take its id, never a name (VOS-1672). */
+export const ID_PARAM_DESCRIPTION = "The exact id from get_grokbots, copied as it is. Never a name. Use \"unsure\" if no bot clearly fits.";
+export const ID_FIRST = "First call get_grokbots, then pass the exact id of the bot the user means.";
 /** The answer when files have no clear bot: voice must name it (VOS-1672). */
 export const FILES_NEED_BOT = "Which bot should get these files? Say its name.";
 /** The answer when a message has no clear bot: the list opens with it in the box. */
 export const MESSAGE_NEEDS_BOT = "Which bot should get this? Tap one in the notch: your message will be in its box.";
-export const THREAD_DESCRIPTION = "Read what one Grok Bot teammate said, found, or did. Use for ANY question about a bot's messages or results: what it said, summarize its work, answer a question from it, or draft something from it. Returns the message text in `thread`; read it and do what the user asked in your own words. Never use this only to open or show a chat: for \"open my Grok Bot\" or \"open Jarvis's chat\" use grokbot_show, which opens the card in the notch. Set show only when the user asks to see the conversation along with a question about it. Accounts a bot needs (Gmail, Google Calendar, Slack, …) cannot be connected by voice or in VoiceOS: tell the user to press \"Open in Grok Bot\" on that request in the bot's card, or open the bot's chat in the Grok Bot app, and connect it there.";
+export const THREAD_DESCRIPTION = "Read what one Grok Bot teammate said, found, or did. " + ID_FIRST + " Use for ANY question about a bot's messages or results: what it said, summarize its work, answer a question from it, or draft something from it. Returns the message text in `thread`; read it and do what the user asked in your own words. Never use this only to open or show a chat: for \"open my Grok Bot\" or \"open Jarvis's chat\" use grokbot_show, which opens the card in the notch. Set show only when the user asks to see the conversation along with a question about it. Accounts a bot needs (Gmail, Google Calendar, Slack, …) cannot be connected by voice or in VoiceOS: tell the user to press \"Open in Grok Bot\" on that request in the bot's card, or open the bot's chat in the Grok Bot app, and connect it there.";
 // The card composer's send — the ONLY tool that sends a message. It has no
 // confirmation block: the user typed the text and pressed send inside the card,
 // which is the approval. The model must not pick it.
@@ -154,6 +157,17 @@ export function pickRecipients(ids: string[] | undefined, agents: Agent[], newGr
   const same = agents.filter(a => a.isGroup && sameSet(a.memberIds ?? [], wanted));
   if (same.length > 1) return { kind: "whichGroup", groups: same };
   return same.length ? { kind: "group", group: same[0] } : { kind: "newGroup", members: found };
+}
+
+/** The bot or group a read tool acts on, from the exact id the model copied
+ * out of get_grokbots (VOS-1672). Never a name and never the closest match:
+ * "unsure", an id not on this roster now, or a group where only bots fit
+ * finds nothing, and the model asks the user which bot. */
+export function rosterEntryById(id: string | undefined, agents: Agent[], allowGroups: boolean): Agent {
+  const token = id?.trim() ?? "";
+  const found = token && token !== UNSURE_BOT_ID ? agents.find(a => a.id === token) : undefined;
+  if (found && (allowGroups || !found.isGroup)) return found;
+  throw new IntegrationError("not_found", `Which ${allowGroups ? "bot or group" : "bot"} do you mean? Ask the user, then pass its exact id from get_grokbots.`);
 }
 
 /** What grokbot_send answers when two or more groups have exactly the bots

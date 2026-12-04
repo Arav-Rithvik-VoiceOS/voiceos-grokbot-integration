@@ -57,7 +57,7 @@ import { ReplyNotices, shortBotName } from "./replyNotices.ts";
 import { RFB_B64 } from "./assets.generated.ts";
 import { guideCard, reconnectCard, showCard, rosterData, orbIcon, type ShowOpen, toBot, toThread, GROK_COLOR_IDS, GROK_SHAPE_IDS, normalizeColorId, normalizeShapeId } from "./cards.ts";
 
-import { SEND_MODEL_DESCRIPTION, GET_BOTS_TOOL, GET_BOTS_DESCRIPTION, LIST_DESCRIPTION, SEND_RECIPIENT_IDS_DESCRIPTION, SEND_NEW_GROUP_DESCRIPTION, SEND_GROUP_NAME_DESCRIPTION, SEND_MESSAGE_DESCRIPTION, SEND_ADDRESSED_AS_DESCRIPTION, SEND_TASK_DESCRIPTION, FILES_NEED_BOT, MESSAGE_NEEDS_BOT, CARD_SEND_DESCRIPTION, resolveMessageRecipient, tidySpoken, resolveMessageGroup, pickRecipients, whichGroupQuestion, threadForModel, THREAD_DESCRIPTION, type MessageArgs } from "./messaging.ts";
+import { ID_FIRST, ID_PARAM_DESCRIPTION, rosterEntryById, SEND_MODEL_DESCRIPTION, GET_BOTS_TOOL, GET_BOTS_DESCRIPTION, LIST_DESCRIPTION, SEND_RECIPIENT_IDS_DESCRIPTION, SEND_NEW_GROUP_DESCRIPTION, SEND_GROUP_NAME_DESCRIPTION, SEND_MESSAGE_DESCRIPTION, SEND_ADDRESSED_AS_DESCRIPTION, SEND_TASK_DESCRIPTION, FILES_NEED_BOT, MESSAGE_NEEDS_BOT, CARD_SEND_DESCRIPTION, resolveMessageRecipient, tidySpoken, resolveMessageGroup, pickRecipients, whichGroupQuestion, threadForModel, THREAD_DESCRIPTION, type MessageArgs } from "./messaging.ts";
 import { acknowledgeChat, conversationSnapshot, conversationImage, conversationEntry, performConversationAction } from "./conversationService.ts";
 import { needsAttention, toCardThread, type CardItem } from "./conversation.ts";
 import { botsForModel } from "./botList.ts";
@@ -691,12 +691,12 @@ server.registerTool(
   {
     title: "Show bots",
     description:
-      "Show the user's Grok Bot AI teammates, or one bot's live progress. Use when the user asks to see their bots, what bots they have, or what a specific bot is doing right now. Also use whenever the user asks to open, show, or pull up Grok Bot, a bot, or a bot's chat or conversation (\"open my Grok Bot\", \"open Jarvis's chat\"): this opens the card in the notch at once. With no bot named, omit bot.",
+      "Show the user's Grok Bot AI teammates, or one bot's live progress. Use when the user asks to see their bots, what bots they have, or what a specific bot is doing right now. Also use whenever the user asks to open, show, or pull up Grok Bot, a bot, or a bot's chat or conversation (\"open my Grok Bot\", \"open Jarvis's chat\"): this opens the card in the notch at once. With no bot named, omit bot. For one bot or group: " + ID_FIRST,
     inputSchema: {
       bot: z
         .string()
         .optional()
-        .describe("A bot's name as the user said it, e.g. 'Piper'. Omit to list every bot."),
+        .describe(ID_PARAM_DESCRIPTION + " Omit to list every bot."),
     },
     annotations: { readOnlyHint: true },
   },
@@ -706,7 +706,7 @@ server.registerTool(
       const focus = args.bot?.trim();
       if (focus) {
         // Open the requested conversation directly, on the roster card's chat pane.
-        const bot = await resolveAgent(focus, agents);
+        const bot = rosterEntryById(focus, agents, true);
         // Best-effort, like the roster's panes: a just-created bot or a slow
         // gateway still opens the conversation (its live refresh fills it in).
         let tail: Awaited<ReturnType<typeof transcriptTail>> = {};
@@ -925,7 +925,7 @@ server.registerTool(
     title: "Read a bot's messages",
     description: THREAD_DESCRIPTION,
     inputSchema: {
-      bot: z.string().describe("The bot's name as the user said it."),
+      bot: z.string().describe(ID_PARAM_DESCRIPTION),
       limit: z.number().int().min(1).max(20).optional().describe("How many recent messages; omit for a short default."),
       show: z.boolean().optional().describe("True only when the user asks to see or open the conversation. Omit to just read it."),
     },
@@ -935,7 +935,7 @@ server.registerTool(
     handle("grokbot_thread", async () => {
       const agents = await listAgents();
       const botRef = args.bot.trim();
-      const bot = agents.find(agent => agent.id === botRef) ?? await resolveAgent(botRef, agents);
+      const bot = rosterEntryById(botRef, agents, true);
       const tail = await transcriptTail(bot.id, args.limit ?? 20);
       const entries = tail.entries ?? [];
       const { thread, truncated } = threadForModel(bot, entries);
@@ -1334,16 +1334,16 @@ server.registerTool(
   {
     title: "View a bot's live screen",
     description:
-      "Show a live view of a Grok Bot teammate's computer while it works. Use when the user asks to see a bot's screen, watch what a bot is doing, or what a bot is working on right now — e.g. \"show me Piper's screen\", \"what's Jasper working on\".",
+      "Show a live view of a Grok Bot teammate's computer while it works. Use when the user asks to see a bot's screen, watch what a bot is doing, or what a bot is working on right now — e.g. \"show me Piper's screen\", \"what's Jasper working on\". " + ID_FIRST,
     inputSchema: {
-      bot: z.string().describe("The bot's name as the user said it, e.g. 'Piper'."),
+      bot: z.string().describe(ID_PARAM_DESCRIPTION),
     },
     annotations: { readOnlyHint: true },
   },
   async (args: { bot: string }) =>
     handle("view_bot_desktop_live", async () => {
       const agents = await listAgents();
-      const bot = await resolveAgent(args.bot.trim(), agents);
+      const bot = rosterEntryById(args.bot, agents, false);
       // Every bot has its OWN cloud desktop (its "forever box"), which persists
       // between tasks. The probe here only tells the model whether it is up; the
       // card's screen pane runs its own probe (grokbot_card_screen) and streams it.

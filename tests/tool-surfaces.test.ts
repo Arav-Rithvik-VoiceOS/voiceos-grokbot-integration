@@ -64,7 +64,8 @@ test("get_grokbots and grokbot_list each say when to use the other", () => {
   expect(configs.get("grokbot_list")!.description).toBe(LIST_DESCRIPTION);
   expect(tools.find(t => t.name === "get_grokbots")!.description).toBe(GET_BOTS_DESCRIPTION);
   expect(tools.find(t => t.name === "grokbot_list")!.description).toBe(LIST_DESCRIPTION);
-  expect(GET_BOTS_DESCRIPTION).toContain("grokbot_send only");
+  // Every tool that takes a bot or group id names get_grokbots as its first step (VOS-1672).
+  for (const name of ["grokbot_send", "grokbot_show", "grokbot_thread", "view_bot_desktop_live"]) expect(GET_BOTS_DESCRIPTION).toContain(name);
   expect(GET_BOTS_DESCRIPTION).toContain("shows nothing to the user");
   expect(GET_BOTS_DESCRIPTION).toContain("use grokbot_list for that");
   expect(LIST_DESCRIPTION).toContain("Never call it as a step before messaging a bot");

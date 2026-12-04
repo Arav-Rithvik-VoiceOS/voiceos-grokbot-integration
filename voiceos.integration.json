@@ -75,7 +75,7 @@
         "properties": {
           "bot": {
             "type": "string",
-            "description": "The bot's name as the user said it, e.g. 'Piper'."
+            "description": "The exact id from get_grokbots, copied as it is. Never a name. Use \"unsure\" if no bot clearly fits."
           }
         },
         "required": [
@@ -93,7 +93,7 @@
         "properties": {
           "bot": {
             "type": "string",
-            "description": "A bot's name as the user said it, e.g. 'Piper'. Omit to list every bot."
+            "description": "The exact id from get_grokbots, copied as it is. Never a name. Use \"unsure\" if no bot clearly fits. Omit to list every bot."
           }
         }
       }
@@ -113,7 +113,7 @@
       "name": "get_grokbots",
       "title": "Find bot for message",
       "hidePermissionToggle": true,
-      "description": "Internal step for grokbot_send only. Returns the signed-in account's bots (id, name, role, description) and group chats (id, name, memberIds) as data so you can choose grokbot_send's recipientIds. Use when the user asks to send, tell, ask, or give a task to one bot, several bots, or a group: call this first, then call grokbot_send. It shows nothing to the user. Never use it when the user asks to see, list, or know about their bots or groups: use grokbot_list for that.",
+      "description": "Internal step before any Grok Bot tool that needs a bot or group id: grokbot_send, grokbot_show, grokbot_thread and view_bot_desktop_live. Returns the signed-in account's bots (id, name, role, description) and group chats (id, name, memberIds) as data so you can pass their exact ids. Use when the user asks to send, tell, ask, or give a task to one bot, several bots, or a group, or names or means one bot or group to show, read, or watch: call this first, then call that tool. It shows nothing to the user. Never use it when the user asks to see, list, or know about their bots or groups: use grokbot_list for that.",
       "inputSchema": {
         "type": "object",
         "properties": {}
@@ -144,13 +144,13 @@
       "name": "grokbot_thread",
       "title": "Read a bot's messages",
       "hidePermissionToggle": true,
-      "description": "Read what one Grok Bot teammate said, found, or did. Use for ANY question about a bot's messages or results: what it said, summarize its work, answer a question from it, or draft something from it. Returns the message text in `thread`; read it and do what the user asked in your own words. Never use this only to open or show a chat: for \"open my Grok Bot\" or \"open Jarvis's chat\" use grokbot_show, which opens the card in the notch. Set show only when the user asks to see the conversation along with a question about it. Accounts a bot needs (Gmail, Google Calendar, Slack, …) cannot be connected by voice or in VoiceOS: tell the user to press \"Open in Grok Bot\" on that request in the bot's card, or open the bot's chat in the Grok Bot app, and connect it there.",
+      "description": "Read what one Grok Bot teammate said, found, or did. First call get_grokbots, then pass the exact id of the bot the user means. Use for ANY question about a bot's messages or results: what it said, summarize its work, answer a question from it, or draft something from it. Returns the message text in `thread`; read it and do what the user asked in your own words. Never use this only to open or show a chat: for \"open my Grok Bot\" or \"open Jarvis's chat\" use grokbot_show, which opens the card in the notch. Set show only when the user asks to see the conversation along with a question about it. Accounts a bot needs (Gmail, Google Calendar, Slack, …) cannot be connected by voice or in VoiceOS: tell the user to press \"Open in Grok Bot\" on that request in the bot's card, or open the bot's chat in the Grok Bot app, and connect it there.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "bot": {
             "type": "string",
-            "description": "The bot's name as the user said it."
+            "description": "The exact id from get_grokbots, copied as it is. Never a name. Use \"unsure\" if no bot clearly fits."
           },
           "limit": {
             "type": "number",

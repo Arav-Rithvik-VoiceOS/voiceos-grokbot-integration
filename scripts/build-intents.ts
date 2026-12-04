@@ -4,7 +4,7 @@
  * model picks recipients from get_grokbots's result), but the shipped
  * package.json still runs this file as `build-intents`. */
 import { FILES_DESCRIPTION } from "../notchAttachments.ts";
-import { CARD_SEND_DESCRIPTION, GET_BOTS_DESCRIPTION, GET_BOTS_TOOL, LIST_DESCRIPTION, SEND_GROUP_NAME_DESCRIPTION, SEND_MESSAGE_DESCRIPTION, SEND_NEW_GROUP_DESCRIPTION, SEND_RECIPIENT_IDS_DESCRIPTION, SEND_ADDRESSED_AS_DESCRIPTION, SEND_TASK_DESCRIPTION, SEND_DESCRIPTION } from "../messaging.ts";
+import { CARD_SEND_DESCRIPTION, ID_PARAM_DESCRIPTION, THREAD_DESCRIPTION, GET_BOTS_DESCRIPTION, GET_BOTS_TOOL, LIST_DESCRIPTION, SEND_GROUP_NAME_DESCRIPTION, SEND_MESSAGE_DESCRIPTION, SEND_NEW_GROUP_DESCRIPTION, SEND_RECIPIENT_IDS_DESCRIPTION, SEND_ADDRESSED_AS_DESCRIPTION, SEND_TASK_DESCRIPTION, SEND_DESCRIPTION } from "../messaging.ts";
 const path = new URL("../voiceos.integration.json", import.meta.url);
 const manifest = await Bun.file(path).json();
 delete manifest.intents;
@@ -28,6 +28,10 @@ for (const tool of manifest.tools) {
   if (tool.name === "grokbot_show") {
     for (const name of ["message", "withFiles"]) delete props[name];
   }
+  // Tools that act on one bot or group take its id from get_grokbots (VOS-1672).
+  if (["grokbot_show", "grokbot_thread", "view_bot_desktop_live"].includes(tool.name))
+    props.bot.description = ID_PARAM_DESCRIPTION + (tool.name === "grokbot_show" ? " Omit to list every bot." : "");
+  if (tool.name === "grokbot_thread") tool.description = THREAD_DESCRIPTION;
   if (tool.name !== "grokbot_send") continue;
   tool.description = SEND_DESCRIPTION;
   tool.inputSchema.properties = {
