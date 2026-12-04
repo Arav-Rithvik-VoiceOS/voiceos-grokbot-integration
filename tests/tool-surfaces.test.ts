@@ -23,8 +23,8 @@ test("the user sees exactly four tools", () => {
   expect(visible.map(t => t.title).sort()).toEqual(["Create a bot", "Message a bot", "Show bots", "View a bot's live screen"]);
 });
 
-test("list, help and notifications are agent-only but the agent can still call them", () => {
-  for (const name of ["grokbot_list", "grokbot_help", "grokbot_notifications"]) {
+test("list and help are agent-only but the agent can still call them", () => {
+  for (const name of ["grokbot_list", "grokbot_help"]) {
     expect(tools.find(t => t.name === name)?.visibility).toBe("agent");
     expect(configs.has(name)).toBe(true);
   }
@@ -50,7 +50,7 @@ test("the model still gets routing text from the server for every user-visible t
 });
 
 test("agent-only tools keep their full routing text in the manifest", () => {
-  for (const name of ["grokbot_list", "get_grokbots", "grokbot_help", "grokbot_notifications", "grokbot_thread"]) {
+  for (const name of ["grokbot_list", "get_grokbots", "grokbot_help", "grokbot_thread"]) {
     expect(tools.find(t => t.name === name)!.description).toMatch(/Use when|Use for/);
   }
 });

@@ -15,8 +15,9 @@ if (!manifest.permissions.some((p: { kind: string }) => p.kind === "transcript")
   manifest.permissions.push({ kind: "transcript", scope: "agent" });
 const files = { type: "array", maxItems: 4, items: { type: "string", pattern: "^attached_file_\\d+$" }, description: FILES_DESCRIPTION };
 // grokbot_send is the one voice send for bots and groups (VOS-1672): the old
-// group pre-step and group send tools are gone.
-manifest.tools = manifest.tools.filter((tool: { name: string }) => !["grokbot_prepare_message", "grokbot_group"].includes(tool.name));
+// group pre-step and group send tools are gone, and so is the per-bot
+// notifications switch: the "Show notifications from bots" setting covers it.
+manifest.tools = manifest.tools.filter((tool: { name: string }) => !["grokbot_prepare_message", "grokbot_group", "grokbot_notifications"].includes(tool.name));
 for (const tool of manifest.tools) {
   const props = tool.inputSchema.properties;
   if (tool.name === GET_BOTS_TOOL) tool.description = GET_BOTS_DESCRIPTION;

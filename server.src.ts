@@ -29,7 +29,6 @@ import {
   hasGrokBotApp,
   createGroup,
   setGroupMembers,
-  setAgentNotifyOnUpdates,
   renameGroup,
   type AutomationRun,
   entryText,
@@ -1244,43 +1243,6 @@ server.registerTool(
       return result({ created: true, name, botId: created?.id, readyToMessage,
         message: readyToMessage ? `Created ${name}. Check the live recipient before messaging it.`
           : `Created ${name}, but it isn't available for messaging in the current roster yet. Try again once it appears in Grok Bot.` }, showCard(agents, undefined, {}, {}, undefined, await rosterPrefs()));
-    }),
-);
-
-// ── WRITE: grokbot_notifications (confirmation: declarative card) ────────────
-// The per-bot "Notify on updates" switch from the Grok Bot app. The reply and
-// scheduled-task pings above read it, so muting here silences that bot's pills.
-server.registerTool(
-  "grokbot_notifications",
-  {
-    title: "Bot notifications",
-    description:
-      "Turn one Grok Bot's notifications on or off (the bot's \"Notify on updates\" switch in the Grok Bot app). Off means no notch ping when that bot replies or finishes a scheduled task. Use when the user asks to mute, silence, unmute, or turn on/off notifications for a bot. Not for all bots at once: that is the \"Show notifications from bots\" setting in Grok Bot's VoiceOS settings.",
-    inputSchema: {
-      bot: z.string().describe("The bot's name as the user said it."),
-      enabled: z.boolean().describe("true to turn the bot's notifications on, false to turn them off."),
-    },
-  },
-  async (args: { bot: string; enabled: boolean }) =>
-    handle("grokbot_notifications", async () => {
-      const agents = await listAgents();
-      const bot = await resolveAgent(args.bot?.trim() ?? "", agents);
-      const enabled = args.enabled === true;
-      if (botNotifies(bot) !== enabled) await setAgentNotifyOnUpdates(bot.id, enabled);
-      const word = enabled ? "on" : "off";
-      const note = enabled && !notificationsEnabled()
-        ? " \"Show notifications from bots\" is off in Grok Bot's VoiceOS settings, so turn that on too to see them."
-        : "";
-      return result(
-        { bot: bot.name, notifications: enabled, message: `Turned ${word} notifications for ${bot.name}.${note}` },
-        {
-          _voiceos_glance: {
-            blocks: [
-              { type: "header", title: bot.name.slice(0, 60), trailing: `Notifications ${word}` },
-            ],
-          },
-        },
-      );
     }),
 );
 

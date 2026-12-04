@@ -85,10 +85,6 @@ mock.module("../client.ts", () => ({
     writes.push(["name", group.id, name]);
     group.name = name;
   },
-  setAgentNotifyOnUpdates: async (id: string, isEnabled: boolean) => {
-    writes.push(["notify", id, isEnabled]);
-    agents.find(a => a.id === id)!.notifyOnUpdatesEnabled = isEnabled;
-  },
 }));
 // server.ts is the published bundle (client.ts inlined), so mocks never reach it.
 await import("../server.src.ts");
@@ -248,18 +244,6 @@ test("an exact id opens the right bot even when two bots share its name (VOS-167
   agents.push({ id: "j", name: "Jerome" }, { id: "j2", name: "Jerome" });
   expect(cardData(await call("grokbot_show", { bot: "j2" })).args.open).toEqual({ bot: "j2" });
   expect((await call("grokbot_thread", { bot: "j2" })).botId).toBe("j2");
-});
-test("a voice toggle flips one bot's Notify on updates switch, and skips a no-op write", async () => {
-  const off = await call("grokbot_notifications", { bot: "piper", enabled: false });
-  expect(off).toMatchObject({ bot: "Piper", notifications: false });
-  expect(writes).toEqual([["notify", "p", false]]);
-  // Already off: nothing to write.
-  await call("grokbot_notifications", { bot: "Piper", enabled: false });
-  expect(writes).toEqual([["notify", "p", false]]);
-  // Unset means on (the app's default), so turning it on is a no-op too.
-  await call("grokbot_notifications", { bot: "Finch", enabled: true });
-  expect(writes).toEqual([["notify", "p", false]]);
-  expect((await call("grokbot_notifications", { bot: "Nobody", enabled: false })).isError).toBe(true);
 });
 test("creation reports pending registration without inventing a roster entry", async () => {
   publishCreated = false;
@@ -502,10 +486,8 @@ test("manifest advertises exactly the registered server tools", async () => {
   const create = manifest.tools.find((t: any) => t.name === "grokbot_create");
   expect(create.confirmation.schemaVersion).toBe(1);
   expect(create.confirmation.root.type).toBe("widget");
-  // The per-bot mute acts, so it confirms: a card whose switch is the arg that runs.
-  const notify = manifest.tools.find((t: any) => t.name === "grokbot_notifications");
-  expect(notify.confirmation.root.type).toBe("card");
-  expect(notify.confirmation.root.children.some((c: any) => c.type === "toggle" && c.bind === "{{enabled}}")).toBe(true);
+  // The per-bot mute is gone: the global "Show notifications from bots" setting covers it (VOS-1672).
+  expect(manifest.tools.map((t: any) => t.name)).not.toContain("grokbot_notifications");
   // grokbot_send is card-callable.
   for (const name of ["grokbot_send"]) {
     expect(manifest.tools.find((t: any) => t.name === name).uiCallable).toBe(true);

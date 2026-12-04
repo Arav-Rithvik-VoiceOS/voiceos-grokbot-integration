@@ -14,7 +14,7 @@
  * user's OWN session on the user's OWN Mac. See SPIKE.md for the proof run and
  * PLAN.md for the design.
  */
-import { browserSelected, browserSignedIn, browserRoster, browserTranscript, browserSend, browserGateway, browserCreate, browserRoom, browserMembers, browserRename, browserUpload, browserMarkRead, browserNotify, browserWidget } from "./browserSession.ts";
+import { browserSelected, browserSignedIn, browserRoster, browserTranscript, browserSend, browserGateway, browserCreate, browserRoom, browserMembers, browserRename, browserUpload, browserMarkRead, browserWidget } from "./browserSession.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -1333,10 +1333,6 @@ export const createGroup = async (name: string, memberAgentIds: string[], descri
 // Gateway contracts verified against Grok Bot's shipped RPC schema.
 export const setGroupMembers = (id: string, memberAgentIds: string[]) =>
   browserSelected() ? browserMembers(id, memberAgentIds) : gateway("setGroupMembers", { id, memberAgentIds }, { timeoutMs: WRITE_TIMEOUT_MS });
-
-/** Flip a bot's "Notify on updates" switch — the same one the Grok Bot app shows. */
-export const setAgentNotifyOnUpdates = (id: string, isEnabled: boolean) =>
-  browserSelected() ? browserNotify(id, isEnabled) : gateway("setAgentNotifyOnUpdates", { id, isEnabled }, { timeoutMs: WRITE_TIMEOUT_MS });
 
 export const renameGroup = (group: Agent, name: string) =>
   browserSelected() ? browserRename(group.id, name) : gateway("updateAgent", {
