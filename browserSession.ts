@@ -195,11 +195,12 @@ async function loadVault(): Promise<void> {
 }
 
 /** Saves one key in the keystore (a sign-out deletes it). False on an error:
- * the key stays unsaved and the next vault retry tries again. */
+ * the key stays unsaved and the next vault retry tries again. Memory-only
+ * skips saves, never deletes: removing a file needs no keystore. */
 async function persist(key: Key): Promise<boolean> {
   if (!vault) return true;
   unsaved.add(key);
-  if (memoryOnly) return true;
+  if (memoryOnly && memory[key]) return true;
   try {
     const value = memory[key];
     const answer = value

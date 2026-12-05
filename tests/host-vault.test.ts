@@ -292,3 +292,52 @@ test("a sign-out that cannot delete the keystore copy says so, so the app does n
   expect(await api.browserAccount("disconnect")).toEqual({ state: "signed_out" });
   expect(keystore.has("session")).toBe(false);
 });
+
+/** The app's real vault: deleting a file needs no keystore (integrationGrokBotHost.ts). */
+function keystoreDown() {
+  const keystore = new Map([["session", JSON.stringify({ accessToken: "saved-last-week" })]]);
+  const deletes: string[] = [];
+  const vault = {
+    up: false,
+    get: async (key: "session" | "pending") =>
+      vault.up ? { available: true, value: keystore.get(key) ?? null } : { available: false },
+    set: async (key: "session" | "pending", value: string) => {
+      if (vault.up) keystore.set(key, value);
+      return { available: vault.up };
+    },
+    delete: async (key: "session" | "pending") => {
+      deletes.push(key);
+      keystore.delete(key);
+      return { available: vault.up };
+    },
+    clientVersion: async () => null,
+  };
+  return { keystore, deletes, vault };
+}
+
+test("a sign-out while the keystore is down still deletes the saved sign-in (VOS-1672 Hunter)", async () => {
+  const { keystore, deletes, vault } = keystoreDown();
+  api.expectHostVault();
+  await api.useHostVault(vault);
+  expect(await api.browserAccount("disconnect")).toEqual({ state: "signed_out" });
+  expect(deletes).toEqual(expect.arrayContaining(["session", "pending"]));
+  expect(keystore.size).toBe(0);
+  // Restart with the keystore working again: the old sign-in must not come back.
+  vault.up = true;
+  api.expectHostVault();
+  await api.useHostVault(vault);
+  expect(await api.browserAccount("status")).toEqual({ state: "signed_out" });
+});
+
+test("a sign-out while the keystore is down says so when the saved file is locked", async () => {
+  const { keystore, vault } = keystoreDown();
+  vault.delete = async () => { throw Object.assign(new Error("EBUSY"), { code: -32603 }); };
+  api.expectHostVault();
+  await api.useHostVault(vault);
+  await expect(api.browserAccount("disconnect")).rejects.toThrow("Couldn't sign out of Grok Bot. Try again.");
+  expect(keystore.has("session")).toBe(true);
+  // A second try that works reports signed out.
+  vault.delete = async (key) => (keystore.delete(key), { available: false });
+  expect(await api.browserAccount("disconnect")).toEqual({ state: "signed_out" });
+  expect(keystore.size).toBe(0);
+});
