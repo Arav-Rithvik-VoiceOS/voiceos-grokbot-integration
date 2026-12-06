@@ -286,7 +286,10 @@ function gbSend(p,v,files){files=files||[];const id=p.id,root=$('#chat'),names=f
  // Files Grok Bot already holds (a drafted voice message) are not uploaded from here: it sends them itself.
  const held=files.filter(f=>f.held).map(f=>f.held);
  const uploads=(async()=>{const out=[];for(const f of files)if(!f.held)out.push(await gbUpload(root,f,id));return out})();
- uploads.then(att=>{
+ // VOS-1672: a group's send waits for every member edit already queued, so it goes to the members the user
+ // chose (a removed bot never gets it). A failed edit sends nothing. Uploads still run meanwhile.
+ const edits=p.group?gbEditsSaved(id):true;
+ Promise.all([uploads,edits]).then(([att,ok])=>{if(!ok)throw {status:'edit'};
   files.forEach(f=>{f.up='Sending…'});if(files.length)gbDrawFiles(root);
   sending=true;
   return invoke('grokbot_card_send',{bot:id,message:v,...(att.length?{attachments:att}:{}),...(held.length?{heldFiles:held}:{})});
@@ -302,6 +305,7 @@ function gbSend(p,v,files){files=files||[];const id=p.id,root=$('#chat'),names=f
    const why=String((e&&(e.error||e.message))||'');
    if(held.length&&why.includes(GB_HELD_GONE)){gbClearFiles(root,files.filter(f=>f.held));gbDropHeld(held);gbDrawFiles(root);gbSay(id,why);return}
    gbDrawFiles(root);
+   if(e&&e.status==='edit'){gbSay(id,"The group change didn't save, so nothing was sent. Check the members and try again.",true);return}
    gbSay(id,sending?'Not sent. Your message is back in the box.':'The upload did not finish. Your message was not sent.')})
   .finally(()=>gbFlying.delete(localId))}
 /* Voice already sent this message: it still leaves the box and flies into the orb, as a tap send does.
@@ -408,13 +412,16 @@ function gbSaveEdit(){const e=gbEdit;if(!e||!lcPane||lcPane.id!==e.id)return;gbP
  const i=$('#chat #msg');if(i)i.placeholder='Message '+(e.name.trim()||e.base.name)}
 /* A group edit saves the moment the user makes it (VOS-1672), no send needed: one call at a time,
    in order, each with the whole member list. A failed save puts the header back to what Grok Bot has. */
-let gbEditQ=Promise.resolve();
+let gbEditQ=Promise.resolve();const gbEditFails={};
+// True once every edit queued so far is done and none of this group's failed (VOS-1672). Read the
+// moment the queue reaches here, so an edit made after Send does not count.
+function gbEditsSaved(id){const n=gbEditFails[id]||0;return gbEditQ.then(()=>(gbEditFails[id]||0)===n,()=>false)}
 function gbSaveGroup(change){const e=gbEdit;if(!e)return;const id=e.id;
  if(!CAN_INVOKE){if(lcPane)lcPane.say('Saving is unavailable in this host.',true);return}
  gbEditQ=gbEditQ.then(()=>invoke('grokbot_card_group_edit',{group:id,...change})).then(r=>{let body=null;try{body=unpackResult(r)}catch(_){}
    if(!body||body.ok!==true)throw {error:(body&&body.message)||''};
    gbSaved(id,body.members,body.name)})
-  .catch(err=>{const x=gbEdit;if(x&&x.id===id){x.members=x.base.members.slice();x.name=x.base.name;const n=$('#chat #gb-gname');if(n)n.value=x.name;gbDrawEdit();gbSaveEdit()}
+  .catch(err=>{gbEditFails[id]=(gbEditFails[id]||0)+1;const x=gbEdit;if(x&&x.id===id){x.members=x.base.members.slice();x.name=x.base.name;const n=$('#chat #gb-gname');if(n)n.value=x.name;gbDrawEdit();gbSaveEdit()}
    if(lcPane&&lcPane.id===id)lcPane.say((String((err&&(err.error||err.message))||'')+' Not saved.').trim(),true)})}
 function gbDrawEdit(){const c=$('#chat'),e=gbEdit,pick=$('#gb-pick',c),m=$('#gb-members',c);if(!e||!pick||!m)return;
  const picked=e.members.map(id=>botById(D,id));
