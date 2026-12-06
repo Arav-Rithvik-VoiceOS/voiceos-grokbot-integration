@@ -1285,11 +1285,24 @@ async function performGroupSend(args: MessageArgs & { attachments?: SentAttachme
 /** Save the card's member/name edits (or create the group) and send once.
  * Voice never edits a group: it only creates a new one (VOS-1672). */
 async function sendToGroup(args: MessageArgs & { attachments?: SentAttachment[] }, agents: Agent[], files: ReturnType<typeof notchAttachments> = []) {
-  const { existing, memberIds, bots, sameSet } = resolveMessageGroup(args, agents);
+  const resolved = resolveMessageGroup(args, agents);
   const message = args.message?.trim() ?? "";
-  const name = args.groupName?.trim() ?? existing?.name ?? "";
   const attachments = args.attachments ?? [];
   if (!message && !attachments.length && !files.length) throw new IntegrationError("not_found", "What should I send?");
+  const { target, savedName, memberIds, created } = await saveOrCreateGroup(resolved, args.groupName);
+  await sendPrompt(target.id, message, [...attachments, ...(files.length ? await uploadNotchFiles(target.id, files) : [])]);
+  return { group: target.id, groupName: savedName, members: memberIds, created, sentMessage: message };
+}
+
+/** The one rule for which group a card or voice group send goes to
+ * (VOS-1672), used by sendToGroup and by grokbot_card_group_create: the
+ * resolved existing group gets the member/name edits, or a new group is
+ * created with exactly these bots. A new group's default name is its bots'
+ * names joined with " + ". */
+async function saveOrCreateGroup(resolved: ReturnType<typeof resolveMessageGroup>, groupName: string | undefined) {
+  const { existing, memberIds, bots, sameSet } = resolved;
+  // An empty name box ("") keeps the group's name: `||`, not `??`, so "" never renames it (VOS-1672).
+  const name = groupName?.trim() || existing?.name || "";
   if (memberIds.length < (existing ? 1 : 2)) throw new IntegrationError("not_found", existing ? "Keep at least one bot in the group." : "Choose at least two bots for a new group.");
   let target = existing;
   const savedName = name || memberIds.map(id => bots.find(a => a.id === id)!.name).join(" + ");
@@ -1300,9 +1313,47 @@ async function sendToGroup(args: MessageArgs & { attachments?: SentAttachment[] 
     target = await createGroup(savedName, memberIds);
     if (!target?.id) throw new IntegrationError("upstream", "The group was not created.");
   }
-  await sendPrompt(target.id, message, [...attachments, ...(files.length ? await uploadNotchFiles(target.id, files) : [])]);
-  return { group: target.id, groupName: savedName, members: memberIds, created: !existing, sentMessage: message };
+  return { target, savedName, memberIds, created: !existing };
 }
+
+// ── WRITE: grokbot_card_group_create — the new-group pane's Send, step one ──
+// A new group has no id until it exists, and the card's files (pasted or
+// picked with +) can only upload to an id (grokbot_card_upload). So the
+// pane's Send first gets the group here, by the same rule as a group send
+// (saveOrCreateGroup), then uploads its files to the returned id and sends
+// with grokbot_card_send, like any open group chat: one message (VOS-1672).
+// Card-only (the host blocks grokbot_card_* from voice). Sends nothing.
+server.registerTool("grokbot_card_group_create", {
+  title: "Start a group from the bot card",
+  description: "Internal: called only by the Grok Bot card's new-group pane when the user presses Send, never for spoken requests. Finds the group with exactly these bots, or creates it, and returns its id. Sends nothing.",
+  inputSchema: {
+    members: z.array(z.string()).max(20).describe("The bot ids the user picked on the card."),
+    groupName: z.string().max(80).optional().describe("The name the user typed, if any."),
+    newGroup: z.boolean().optional().describe("New-group pane that voice opened with newGroup: always create a new group."),
+    heldFiles: z.array(z.string()).max(4).optional()
+      .describe("Files Grok Bot is holding for these exact bots (a drafted voice message): they move to the group for the send."),
+  },
+}, (args: { members: string[]; groupName?: string; newGroup?: boolean; heldFiles?: string[] }) => cardRequest("grokbot_card_group_create", async () => {
+  const resolved = resolveMessageGroup({ members: args.members, newGroup: args.newGroup }, await listAgents());
+  // Held notch files were drafted for exactly these bots. Check them before
+  // anything is created: gone or held for other bots means nothing happens.
+  const heldIds = args.heldFiles ?? [];
+  const holdKey = newGroupHoldKey(resolved.memberIds);
+  if (heldIds.length) heldFiles.get(holdKey, heldIds);
+  let made: Awaited<ReturnType<typeof saveOrCreateGroup>>;
+  try {
+    made = await saveOrCreateGroup(resolved, args.groupName);
+  } catch (error) {
+    // A timed-out create may still have made the group: never say "try again".
+    if (error instanceof IntegrationError && error.kind === "timeout") {
+      return { ok: false, unconfirmed: true, message: "Grok Bot did not answer in time, so the group may already exist. Check Grok Bot before sending again." };
+    }
+    throw error;
+  }
+  // The group has exactly these bots, so their files may go to it.
+  if (heldIds.length) heldFiles.move(heldIds, holdKey, made.target.id);
+  return { ok: true, group: made.target.id, groupName: made.savedName, members: made.memberIds, created: made.created };
+}));
 
 // ── READ: view_bot_desktop_live (live screen of the bot's computer) ──────────
 server.registerTool(

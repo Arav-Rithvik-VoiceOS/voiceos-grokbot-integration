@@ -374,7 +374,7 @@ const FX = JSON.parse(document.getElementById('fx').textContent);
 const $ = s => document.querySelector(s);
 const frame = $('#card'), logEl = $('#log'), countsEl = $('#counts'), metaEl = $('#meta');
 const UI_CALLABLE = new Set(FX.uiCallable);
-const CARD_REQUEST = new Set(['grokbot_card_snapshot', 'grokbot_card_seen', 'grokbot_card_entry', 'grokbot_card_image', 'grokbot_card_action', 'grokbot_card_group_edit']);
+const CARD_REQUEST = new Set(['grokbot_card_snapshot', 'grokbot_card_seen', 'grokbot_card_entry', 'grokbot_card_image', 'grokbot_card_action', 'grokbot_card_group_edit', 'grokbot_card_group_create']);
 const clone = v => JSON.parse(JSON.stringify(v));
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -618,6 +618,20 @@ const HANDLERS = {
     }
     log('mock', 'saved ' + g.name + ': ' + g.members.join(', '), 'dim');
     return { ok: true, group: g.id, members: g.members, name: g.name };
+  },
+  // The new-group pane's Send, step one (VOS-1672): the group with exactly these bots, or a new one.
+  // The pane then uploads its files to the returned id and sends with grokbot_card_send.
+  grokbot_card_group_create(a) {
+    const members = [...new Set(a.members || [])];
+    const same = g => g.members.length === members.length && members.every(m => g.members.includes(m));
+    const found = a.newGroup ? undefined : FX.groups.find(same);
+    if (found) { log('mock', 'reused group ' + found.name, 'dim'); return { ok: true, group: found.id, groupName: found.name, members: found.members, created: false }; }
+    if (members.length < 2) throw new Error('Choose at least two bots for a new group.');
+    const id = 'g-new-' + (++S.mine), name = String(a.groupName || '').trim() || members.map(m => botNamed(m).name).join(' + ');
+    S.targets[id] = { id, name, group: true, members, base: [], live: [], older: [], full: {} };
+    FX.groups.push({ id, name, members, time: 'now', last: '' });
+    log('mock', 'created group ' + name, 'dim');
+    return { ok: true, group: id, groupName: name, members, created: true };
   },
   grokbot_open_computer_window(a) {
     const b = botNamed(a.bot);
