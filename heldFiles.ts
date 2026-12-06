@@ -41,6 +41,20 @@ export class HeldFiles {
     });
   }
 
+  /** The card's new-group pane made its group (VOS-1672): the files held for
+   * its exact bots (`from`, a newGroupHoldKey) now belong to that group's id,
+   * so the card's send to the group finds them. Only ids still held for
+   * `from` move; any other id stays where it is, so it can never reach a
+   * target it was not drafted for. A file that expired meanwhile is simply
+   * missing, and the send then answers HELD_FILES_GONE. */
+  move(ids: string[], from: string, to: string): void {
+    this.prune();
+    for (const id of ids) {
+      const file = this.files.get(id);
+      if (file && file.bot === from) file.bot = to;
+    }
+  }
+
   /** Drop files that were sent. */
   release(ids: string[]): void {
     for (const id of ids) this.files.delete(id);

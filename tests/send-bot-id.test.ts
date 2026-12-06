@@ -361,6 +361,85 @@ test("held files for a new group go only to those exact bots", async () => {
   }, null);
 }, 30000);
 
+// VOS-1672 (Hunter major 7): the new-group pane's Send first gets its group
+// from grokbot_card_group_create, then uploads the card's files to that id and
+// sends with grokbot_card_send, like any open group chat.
+test("the new-group pane's create reuses the group with exactly those bots, and sends nothing", async () => {
+  await session(async ({ call, sent, groupWrites, uploads }) => {
+    const out = resultOf(await call("grokbot_card_group_create", { members: ["jerome", "scout"], groupName: "Crew" }));
+    expect(out).toEqual({ ok: true, group: "crew", groupName: "Crew", members: ["jerome", "scout"], created: false });
+    expect(groupWrites).toEqual([]);
+    expect(sent).toEqual([]);
+    expect(uploads).toEqual([]);
+  });
+}, 30000);
+
+test("the new-group pane's create makes a new group when voice asked for one, or when no group has those bots", async () => {
+  await session(async ({ call, sent, roster, groupWrites }) => {
+    const forced = resultOf(await call("grokbot_card_group_create", { members: ["scout", "jerome"], groupName: "Launch", newGroup: true }));
+    expect(forced).toMatchObject({ ok: true, groupName: "Launch", members: ["scout", "jerome"], created: true });
+    expect(forced.group).not.toBe("crew");
+    roster.push({ ...FINCH });
+    const fresh = resultOf(await call("grokbot_card_group_create", { members: ["scout", "finch"], groupName: "" }));
+    expect(fresh).toMatchObject({ ok: true, groupName: "Scout + Finch", created: true });
+    expect(groupWrites).toEqual(["create Launch [scout,jerome]", "create Scout + Finch [scout,finch]"]);
+    expect(sent).toEqual([]);
+  });
+}, 30000);
+
+test("the new-group pane's create refuses fewer than two bots and creates nothing", async () => {
+  await session(async ({ call, groupWrites }) => {
+    for (const args of [{ members: ["scout"] }, { members: ["scout"], newGroup: true }, { members: [] }]) {
+      expect(resultOf(await call("grokbot_card_group_create", args))).toEqual({ ok: false, message: "Choose at least two bots for a new group." });
+    }
+    expect(groupWrites).toEqual([]);
+  });
+}, 30000);
+
+test("held notch files reach the new group's send by its id, as one message with the card's own file", async () => {
+  await session(async ({ call, sent, roster, groupWrites, uploads, sentFiles }) => {
+    roster.push({ ...FINCH });
+    const text = await call("grokbot_send", { recipientIds: ["scout", "finch"], message: "Kickoff", files: ["attached_file_0"] }, NOTCH_FILE);
+    const id = /held_[0-9a-f]{24}/.exec(text)![0];
+    const made = resultOf(await call("grokbot_card_group_create", { members: ["scout", "finch"], groupName: "", heldFiles: [id] }));
+    expect(made).toMatchObject({ ok: true, created: true });
+    expect(uploads).toEqual([]);
+    // The card uploads its pasted file to the new id, then sends once with both.
+    const chunk = Buffer.from("notes").toString("base64");
+    const up = resultOf(await call("grokbot_card_upload", { bot: made.group, uploadId: "u1", name: "notes.txt", offset: 0, total: chunk.length, chunk }));
+    expect(up).toMatchObject({ ok: true, done: true });
+    const out = resultOf(await call("grokbot_card_send", { bot: made.group, message: "Kickoff", attachments: [{ path: up.path, name: up.name }], heldFiles: [id] }));
+    expect(out).toMatchObject({ sent: true, group: made.group });
+    expect(groupWrites).toEqual(["create Scout + Finch [scout,finch]"]);
+    expect(uploads).toEqual([`${made.group}/notes.txt`, `${made.group}/photo.png`]);
+    expect(sent).toEqual([made.group]);
+    expect(sentFiles).toEqual([["notes.txt", "photo.png"]]);
+  }, null);
+}, 30000);
+
+test("held notch files for a new group are never usable for other bots or another group", async () => {
+  await session(async ({ call, sent, roster, groupWrites, uploads }) => {
+    roster.push({ ...FINCH });
+    const text = await call("grokbot_send", { recipientIds: ["scout", "finch"], message: "Kickoff", files: ["attached_file_0"] }, NOTCH_FILE);
+    const id = /held_[0-9a-f]{24}/.exec(text)![0];
+    // Other bots: refused before any group is made.
+    const other = resultOf(await call("grokbot_card_group_create", { members: ["jerome", "finch"], heldFiles: [id] }));
+    expect(other).toMatchObject({ ok: false, message: expect.stringContaining("The attached files are no longer ready.") });
+    expect(groupWrites).toEqual([]);
+    const made = resultOf(await call("grokbot_card_group_create", { members: ["finch", "scout"], heldFiles: [id] }));
+    expect(made).toMatchObject({ ok: true, created: true });
+    // Moved to that group only: not to another group, a member bot, or the old new-group key.
+    for (const args of [
+      { bot: "crew", message: "x", heldFiles: [id] },
+      { bot: "scout", message: "x", heldFiles: [id] },
+      { members: ["scout", "finch"], groupName: "", newGroup: true, message: "x", heldFiles: [id] },
+    ]) expect(await call("grokbot_card_send", args)).toContain("The attached files are no longer ready.");
+    expect(groupWrites).toHaveLength(1);
+    expect(sent).toEqual([]);
+    expect(uploads).toEqual([]);
+  }, null);
+}, 30000);
+
 test("newGroup: even with Ask off and a group of those bots, nothing is created until the card's Send, which makes a new group", async () => {
   await session(async ({ call, sent, groupWrites }) => {
     const text = await call("grokbot_send", { recipientIds: ["scout", "jerome"], newGroup: true, groupName: "Launch", message: "Kickoff." });

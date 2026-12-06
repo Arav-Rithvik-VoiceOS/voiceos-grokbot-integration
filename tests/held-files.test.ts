@@ -18,6 +18,19 @@ test("a held file is returned only for its own bot, and is gone once released", 
   expect(() => held.get("jerome", [info.id])).toThrow(HELD_FILES_GONE);
 });
 
+// VOS-1672: the new-group pane made its group, so its bots' files move to the group's id.
+test("moving held files re-keys only ids held for the given key", () => {
+  const held = new HeldFiles();
+  const [mine] = held.hold("new:finch,scout", [file("a.txt")]);
+  const [other] = held.hold("new:finch,jerome", [file("b.txt")]);
+  held.move([mine.id, other.id, "held_missing"], "new:finch,scout", "group-1");
+  expect(held.get("group-1", [mine.id])).toEqual([file("a.txt")]);
+  expect(() => held.get("new:finch,scout", [mine.id])).toThrow(HELD_FILES_GONE);
+  // Held for other bots: it stays theirs and never reaches group-1.
+  expect(() => held.get("group-1", [other.id])).toThrow(HELD_FILES_GONE);
+  expect(held.get("new:finch,jerome", [other.id])).toEqual([file("b.txt")]);
+});
+
 test("held files expire after 10 minutes", () => {
   let now = 0;
   const held = new HeldFiles(() => now);
@@ -44,11 +57,13 @@ test("the card recognizes Grok Bot's 'no longer ready' answer", () => {
 
 // VOS-1672: a voice draft to a new group opens the new-group pane. Its held
 // notch files show there and go with that pane's Send, and a pane voice opened
-// with newGroup keeps that flag (also across a reopened notch).
+// with newGroup keeps that flag (also across a reopened notch). Send gets the
+// group first (the held files move to it), then sends there like any group chat.
 test("the new-group pane shows held files and sends them, with newGroup when voice asked for one", () => {
   const adapter = readFileSync(join(import.meta.dir, "../widgets/show-adapter.js"), "utf8");
   expect(adapter).toContain("gbShowHeld(c,'new')");
   expect(adapter).toContain("forceNew:!!o.newGroup");
   expect(adapter).toContain("...(gbNew.forceNew?{newGroup:true}:{})");
-  expect(adapter).toContain("invoke('grokbot_card_send',{members,groupName,message:v,...(n.forceNew?{newGroup:true}:{}),...(held.length?{heldFiles:held}:{})})");
+  expect(adapter).toContain("invoke('grokbot_card_group_create',{members,groupName,...(n.forceNew?{newGroup:true}:{}),...(held.length?{heldFiles:held}:{})})");
+  expect(adapter).toContain("gbSend(p,v,files)");
 });

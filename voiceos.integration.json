@@ -564,6 +564,47 @@
       "visibility": "agent"
     },
     {
+      "name": "grokbot_card_group_create",
+      "title": "Start a group from the bot card",
+      "description": "Internal: called only by the Grok Bot card's new-group pane when the user presses Send, never for spoken requests. Finds the group with exactly these bots, or creates it, and returns its id. Sends nothing.",
+      "hidePermissionToggle": true,
+      "uiCallable": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "members": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "description": "The bot ids the user picked on the card."
+          },
+          "groupName": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "The name the user typed, if any."
+          },
+          "newGroup": {
+            "type": "boolean",
+            "description": "New-group pane that voice opened with newGroup: always create a new group."
+          },
+          "heldFiles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 4,
+            "description": "Files Grok Bot is holding for these exact bots (a drafted voice message): they move to the group for the send."
+          }
+        },
+        "required": [
+          "members"
+        ]
+      },
+      "visibility": "agent"
+    },
+    {
       "name": "grokbot_card_entry",
       "title": "Load complete conversation message",
       "hidePermissionToggle": true,

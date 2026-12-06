@@ -12,7 +12,7 @@ const bots: actual.Agent[] = [
   { id: "f", name: "Finch", avatarColor: "green" },
   { id: "t", name: "Theo", avatarColor: "blue" },
 ];
-let agents: actual.Agent[], writes: any[], rejectSend: boolean, unknownSend = false;
+let agents: actual.Agent[], writes: any[], rejectSend: boolean, unknownSend = false, createTimesOut = false;
 let rosterError: actual.IntegrationError | undefined;
 let signedInState: boolean | undefined;
 let connectedBefore = false;
@@ -74,6 +74,7 @@ mock.module("../client.ts", () => ({
   },
   createGroup: async (name: string, members: string[]) => {
     writes.push(["create", name, members]);
+    if (createTimesOut) throw new actual.IntegrationError("timeout", "Grok Bot didn't respond in time. Try again in a moment.");
     const group = { id: "new", name, isGroup: true, memberIds: members };
     agents.push(group); return group;
   },
@@ -104,7 +105,7 @@ beforeEach(() => {
   // here; send-bot-id.test.ts covers the setting itself (VOS-1672).
   process.env.ASK_BEFORE_SENDING = "false";
   agents = [...bots.map(a => ({ ...a })), { id: "g", name: "Study group", isGroup: true, memberIds: ["p", "f"] }];
-  writes = []; rejectSend = false; unknownSend = false;
+  writes = []; rejectSend = false; unknownSend = false; createTimesOut = false;
   rosterError = undefined; signedInState = undefined; connectedBefore = false; appOpens = 0; rosterReadWakes = [];
   publishCreated = true;
   tail = EARLIER;
@@ -258,6 +259,16 @@ test("a group edit from the card saves at once, by exact id, with no send (VOS-1
     expect(await call("grokbot_card_group_edit", args)).toMatchObject({ ok: false });
   }
   expect(writes).toHaveLength(2);
+});
+// VOS-1672: a create that timed out may still have made the group, so the
+// card is told to check Grok Bot, never to try again.
+test("a new-group create that times out answers 'check Grok Bot', not 'try again'", async () => {
+  createTimesOut = true;
+  const r = await call("grokbot_card_group_create", { members: ["p", "t"], groupName: "Duo" });
+  expect(r).toMatchObject({ ok: false, unconfirmed: true });
+  expect(r.message).toContain("Check Grok Bot before sending again.");
+  expect(r.message).not.toMatch(/try again/i);
+  expect(writes).toEqual([["create", "Duo", ["p", "t"]]]);
 });
 test("creation reports pending registration without inventing a roster entry", async () => {
   publishCreated = false;
@@ -721,6 +732,9 @@ test("an unconfirmed card send is reported as unknown, not as not sent", async (
   expect(r).toMatchObject({ ok: false, deliveryUnknown: true });
   expect(r.sent).toBeUndefined();
   const adapter = await Bun.file(new URL("../widgets/show-adapter.js", import.meta.url)).text();
-  // Both the bot composer and the new-group composer treat it as unconfirmed.
-  expect(adapter.match(/if\(body&&body\.deliveryUnknown\)throw \{status:'unknown'\}/g)?.length).toBe(2);
+  // The one chat send (gbSend) treats it as unconfirmed. The new-group pane sends through
+  // gbSend too, after its group create, which treats an unconfirmed create the same way.
+  expect(adapter.match(/if\(body&&body\.deliveryUnknown\)throw \{status:'unknown'\}/g)?.length).toBe(1);
+  expect(adapter).toContain("if(body&&body.unconfirmed)throw {status:'unknown'}");
+  expect(adapter).toContain("gbSend(p,v,files)");
 });
