@@ -1,8 +1,13 @@
-import { test, expect } from "bun:test";
+import { test as bunTest, expect } from "bun:test";
 import { spawn } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+// Mac only (VOS-1672): these drive the Grok Bot desktop-app connection (its
+// gateway file and the Keychain key). That connection does not exist on
+// Windows, which always uses the browser sign-in (browserSelected()).
+const test = bunTest.skipIf(process.platform === "win32");
 
 // A first-time user has not clicked "Always Allow" yet, so `security` waits on
 // the macOS prompt. The boot-time intent refresh reads the Keychain; if that

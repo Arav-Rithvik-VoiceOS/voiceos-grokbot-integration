@@ -293,6 +293,27 @@ test("a claim stuck pending for over ten minutes is released too", async () => {
     unknown = false;
   }
 });
+// VOS-1672 Hunter: send records belong to the signed-in Grok Bot account. Left
+// behind after a sign-out, the next account's same text was "accepted" from
+// the old account's record and never sent.
+test("signing out deletes send records, so the next account's same text is really sent", async () => {
+  seed();
+  calls.length = 0;
+  unknown = true;
+  deliveryStatus = "GROK_BOT_SEND_STATUS_PENDING";
+  try {
+    await expect(client.sendPrompt("assistant", "hi")).rejects.toThrow("Delivery is unknown");
+    unknown = false;
+    expect(await browser.browserAccount("disconnect")).toEqual({ state: "signed_out" });
+    expect(existsSync(join(dir, "sends"))).toBe(false);
+    seed(); // another Grok Bot account signs in
+    deliveryStatus = "GROK_BOT_SEND_STATUS_ACCEPTED";
+    await expect(client.sendPrompt("assistant", "hi")).resolves.toEqual({ accepted: true });
+    expect(calls.filter((c) => c.method === "SendGrokBotUserMessage")).toHaveLength(2);
+  } finally {
+    unknown = false;
+  }
+});
 test("week-old send records are cleaned up", () => {
   expect(existsSync(oldSend)).toBe(false);
 });
