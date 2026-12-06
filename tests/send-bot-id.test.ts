@@ -1,4 +1,4 @@
-import { test, expect } from "bun:test";
+import { test as bunTest, expect } from "bun:test";
 import { spawn } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, chmodSync } from "node:fs";
 import { createCipheriv, pbkdf2Sync } from "node:crypto";
@@ -11,6 +11,11 @@ import { join } from "node:path";
 // read at send time. Anything else opens the bot list with the message in its
 // box and sends nothing. "Unsure" is ["unsure"]: the bot list opens, nothing sends.
 // These run the real server.src.ts over stdio against a fake gateway.
+
+// Mac only (VOS-1672): these drive the Grok Bot desktop-app connection (its
+// gateway file and the Keychain key). That connection does not exist on
+// Windows, which always uses the browser sign-in (browserSelected()).
+const test = bunTest.skipIf(process.platform === "win32");
 
 type Bot = Record<string, unknown> & { id: string; name: string };
 const BOTS: Bot[] = [
