@@ -20,7 +20,9 @@ test("the Reconnect card tells the user the two steps and carries the button tha
   expect(html).not.toContain("__VOICEOS_DEMO__");
 });
 
-test("grokbot_reconnect quits the app, reopens it, waits for the route file, then reads the roster", () => {
+// Mac only (VOS-1672): this drives the Grok Bot desktop app (its route file and
+// the Keychain key). Windows always uses the browser sign-in (browserSelected()).
+test.skipIf(process.platform === "win32")("grokbot_reconnect quits the app, reopens it, waits for the route file, then reads the roster", () => {
   const home = mkdtempSync(join(tmpdir(), "grokbot-home-"));
   const appDir = join(home, "Library/Application Support/Grok Bot");
   mkdirSync(appDir, { recursive: true });

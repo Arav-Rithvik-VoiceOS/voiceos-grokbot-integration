@@ -1,9 +1,14 @@
-import { test, expect } from "bun:test";
+import { test as bunTest, expect } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, existsSync } from "node:fs";
 import { createCipheriv, createHash, pbkdf2Sync } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+// Mac only (VOS-1672): these drive the Grok Bot desktop-app connection (its
+// gateway file and the Keychain key). That connection does not exist on
+// Windows, which always uses the browser sign-in (browserSelected()).
+const test = bunTest.skipIf(process.platform === "win32");
 
 // VOS-1616. Grok Bot writes `signedIn: false` as it launches, until its auth
 // settles. The client read that as a sign-out: it deleted the saved route copy

@@ -1,9 +1,14 @@
-import { test, expect } from "bun:test";
+import { test as bunTest, expect } from "bun:test";
 import { spawn } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, chmodSync } from "node:fs";
 import { createCipheriv, pbkdf2Sync } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+// Mac only (VOS-1672): these drive the Grok Bot desktop-app connection (its
+// gateway file and the Keychain key). That connection does not exist on
+// Windows, which always uses the browser sign-in (browserSelected()).
+const test = bunTest.skipIf(process.platform === "win32");
 
 // One bot whose transcript read hangs must not hold the whole card back. The
 // roster card and a voice send's card preload every bot's recent messages; they

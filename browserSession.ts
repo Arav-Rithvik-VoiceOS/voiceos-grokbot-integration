@@ -380,6 +380,15 @@ export async function browserAccount(action: "status" | "connect" | "disconnect"
     // locked file on Windows, a vault timeout) would sign the user back in:
     // the session, the half-finished browser login (a restart resumes it)
     // and the old 1.0.0 files. Try each delete twice, then say so.
+    // Send records belong to this Grok Bot account. Left behind, the next
+    // account's same text would look already sent, or wait on this account's
+    // send (VOS-1672 Hunter). Deleted first: if that fails, nothing is signed
+    // out yet, so "Try again" is true.
+    try {
+      rmSync(join(folder, "sends"), { recursive: true, force: true, maxRetries: 3 });
+    } catch {
+      throw new Error("Couldn't sign out of Grok Bot. Try again.");
+    }
     const pendingGone = await forget("pending");
     const sessionGone = await forget("session");
     if (!pendingGone || !sessionGone) throw new Error("Couldn't sign out of Grok Bot. Try again.");

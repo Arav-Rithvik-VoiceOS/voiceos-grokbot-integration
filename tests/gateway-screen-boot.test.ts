@@ -1,9 +1,14 @@
-import { test, expect } from "bun:test";
+import { test as bunTest, expect } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, chmodSync } from "node:fs";
 import { createCipheriv, pbkdf2Sync } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+// Mac only (VOS-1672): these drive the Grok Bot desktop-app connection (its
+// gateway file and the Keychain key). That connection does not exist on
+// Windows, which always uses the browser sign-in (browserSelected()).
+const test = bunTest.skipIf(process.platform === "win32");
 
 // Seen 2026-09-29: the notch screen said "computer is not running right now"
 // while a bot worked, until the Grok Bot app itself opened the screen. A bot's

@@ -225,7 +225,10 @@ describe("bot pictures in cards", () => {
 
 // ── Pictures from Grok Bot (real transport, fake gateway) ────────────────────
 
-describe("bot pictures from the gateway", () => {
+// Mac only (VOS-1672): these read pictures through the Grok Bot desktop-app
+// gateway (its route file and the Keychain key) and shrink them with `sips`.
+// Windows always uses the browser sign-in (browserSelected()).
+describe.skipIf(process.platform === "win32")("bot pictures from the gateway", () => {
   const reset = () => { resetAvatarCache(); avatarCalls = []; };
 
   test("an inline picture becomes a 72px PNG data URI without another gateway call", async () => {
