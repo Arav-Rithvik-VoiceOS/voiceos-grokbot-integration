@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
+import { fileURLToPath } from "node:url";
 
-const fixture = new URL("./fixtures/gateway-session.fixture.ts", import.meta.url).pathname;
+const fixture = fileURLToPath(new URL("./fixtures/gateway-session.fixture.ts", import.meta.url));
 function run(scenario: string) {
   const child = Bun.spawnSync([process.execPath, fixture, scenario], { stdout: "pipe", stderr: "pipe", timeout: 10_000 });
   expect(child.exitCode, child.stderr.toString()).toBe(0);

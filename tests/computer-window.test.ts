@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { gunzipSync, gzipSync } from "node:zlib";
+import { fileURLToPath } from "node:url";
 
 const modulePath = "../computerWindow.ts";
 const computerWindow = await import(modulePath).catch(() => ({} as Record<string, unknown>));
@@ -120,7 +121,7 @@ test("the native WKWebView host compiles without an app project", () => {
   try {
     const result = spawnSync(
       "/usr/bin/swiftc",
-      ["-parse-as-library", new URL("../native/ComputerViewer.swift", import.meta.url).pathname, "-framework", "AppKit", "-framework", "WebKit", "-o", join(scratch, "ComputerViewer")],
+      ["-parse-as-library", fileURLToPath(new URL("../native/ComputerViewer.swift", import.meta.url)), "-framework", "AppKit", "-framework", "WebKit", "-o", join(scratch, "ComputerViewer")],
       { encoding: "utf8" },
     );
     expect(result.status, result.stderr).toBe(0);

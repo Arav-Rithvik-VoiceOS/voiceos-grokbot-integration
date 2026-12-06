@@ -8,8 +8,10 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const grokbotDir = new URL("../..", import.meta.url).pathname;
+// fileURLToPath, not .pathname: .pathname keeps %20 for spaces and gives /C:/... on Windows.
+export const grokbotDir = fileURLToPath(new URL("../..", import.meta.url));
 const unescape = (text: string) =>
   text.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 

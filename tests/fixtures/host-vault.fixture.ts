@@ -230,13 +230,17 @@ test("a sign-out the keystore missed is saved at the next retry", async () => {
   (host as any).delete = async () => { throw new Error("locked"); };
   await expect(api.browserAccount("disconnect")).rejects.toThrow("Couldn't sign out");
   expect(host.keystore.has("session")).toBe(true);
+  // The failed sign-out kept the sign-in, so the retry keeps it too; a second
+  // sign-out that works deletes it.
   (host as any).delete = async (key: string) => (host.keystore.delete(key), { available: true });
   setSystemTime(new Date(Date.now() + 61_000));
   try {
-    expect(await api.browserAccount("status")).toEqual({ state: "signed_out" });
+    expect(await api.browserAccount("status")).toEqual({ state: "connected" });
   } finally {
     setSystemTime();
   }
+  expect(host.keystore.has("session")).toBe(true);
+  expect(await api.browserAccount("disconnect")).toEqual({ state: "signed_out" });
   expect(host.keystore.has("session")).toBe(false);
 });
 
@@ -289,6 +293,9 @@ test("a sign-out that cannot delete the keystore copy says so, so the app does n
   await api.useHostVault(locked);
   await expect(api.browserAccount("disconnect")).rejects.toThrow("Couldn't sign out");
   expect(deletes).toBe(2);
+  // The saved copy is still there, so status must not say signed out: a
+  // restart would sign the user back in (VOS-1672 Hunter, rule 2.5).
+  expect(await api.browserAccount("status")).toEqual({ state: "connected" });
   // A second try that works reports signed out.
   locked.delete = async (key) => (keystore.delete(key), { available: true });
   expect(await api.browserAccount("disconnect")).toEqual({ state: "signed_out" });
@@ -342,4 +349,20 @@ test("a sign-out while the keystore is down says so when the saved file is locke
   vault.delete = async (key) => (keystore.delete(key), { available: false });
   expect(await api.browserAccount("disconnect")).toEqual({ state: "signed_out" });
   expect(keystore.size).toBe(0);
+});
+
+test("a new sign-in while the keystore is down deletes the older saved one (VOS-1672 Hunter)", async () => {
+  const { keystore, deletes, vault } = keystoreDown();
+  api.expectHostVault();
+  await api.useHostVault(vault);
+  expect(await api.browserAccount("connect")).toEqual({ state: "pending" });
+  for (let i = 0; !api.browserSignedIn() && i < 100; i++) await Bun.sleep(5);
+  expect(api.browserSignedIn()).toBe(true);
+  expect(deletes).toContain("session");
+  expect(keystore.has("session")).toBe(false);
+  // Restart with the keystore working again: the older account must not come back.
+  vault.up = true;
+  api.expectHostVault();
+  await api.useHostVault(vault);
+  expect(await api.browserAccount("status")).toEqual({ state: "signed_out" });
 });
