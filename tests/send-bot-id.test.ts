@@ -387,6 +387,15 @@ test("the new-group pane's create makes a new group when voice asked for one, or
   });
 }, 30000);
 
+test("an empty group name never renames the group it reuses", async () => {
+  await session(async ({ call, groupWrites, sent }) => {
+    const out = resultOf(await call("grokbot_card_group_create", { members: ["jerome", "scout"], groupName: "" }));
+    expect(out).toMatchObject({ ok: true, group: "crew", groupName: "Crew", created: false });
+    expect(groupWrites).toEqual([]);
+    expect(sent).toEqual([]);
+  });
+}, 30000);
+
 test("the new-group pane's create refuses fewer than two bots and creates nothing", async () => {
   await session(async ({ call, groupWrites }) => {
     for (const args of [{ members: ["scout"] }, { members: ["scout"], newGroup: true }, { members: [] }]) {

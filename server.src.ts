@@ -1301,7 +1301,8 @@ async function sendToGroup(args: MessageArgs & { attachments?: SentAttachment[] 
  * names joined with " + ". */
 async function saveOrCreateGroup(resolved: ReturnType<typeof resolveMessageGroup>, groupName: string | undefined) {
   const { existing, memberIds, bots, sameSet } = resolved;
-  const name = groupName?.trim() ?? existing?.name ?? "";
+  // An empty name box ("") keeps the group's name: `||`, not `??`, so "" never renames it (VOS-1672).
+  const name = groupName?.trim() || existing?.name || "";
   if (memberIds.length < (existing ? 1 : 2)) throw new IntegrationError("not_found", existing ? "Keep at least one bot in the group." : "Choose at least two bots for a new group.");
   let target = existing;
   const savedName = name || memberIds.map(id => bots.find(a => a.id === id)!.name).join(" + ");
