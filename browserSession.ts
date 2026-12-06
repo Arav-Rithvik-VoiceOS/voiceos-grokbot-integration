@@ -196,13 +196,16 @@ async function loadVault(): Promise<void> {
 
 /** Saves one key in the keystore (a sign-out deletes it). False on an error:
  * the key stays unsaved and the next vault retry tries again. Memory-only
- * skips saves, never deletes: removing a file needs no keystore. */
-async function persist(key: Key): Promise<boolean> {
+ * cannot save, but still deletes: removing a file needs no keystore.
+ * `value`: `null` deletes; left out, it saves what memory holds. */
+async function persist(key: Key, value: Session | Pending | null | undefined = memory[key]): Promise<boolean> {
   if (!vault) return true;
   unsaved.add(key);
-  if (memoryOnly && memory[key]) return true;
   try {
-    const value = memory[key];
+    // Memory-only cannot save a new sign-in, so it deletes the saved one.
+    // Otherwise a restart with the keystore back would bring back the older
+    // account (VOS-1672 Hunter). The new one stays unsaved, in memory only.
+    if (value && memoryOnly) return (await vault.delete(key), true);
     const answer = value
       ? await vault.set(key, JSON.stringify(value))
       : await vault.delete(key);
@@ -221,6 +224,22 @@ async function persist(key: Key): Promise<boolean> {
     retryAt = Math.min(retryAt || Infinity, Date.now() + RETRY_MS);
     return false;
   }
+}
+
+/** Sign-out of one key: deletes the saved copies first (keystore, then the old
+ * 1.0.0 file), and the memory copy only when both are gone. If a delete fails
+ * (a locked file on Windows), memory keeps the sign-in, so status still says
+ * connected, as a restart would (VOS-1672 Hunter, rule 2.5). */
+async function forget(key: Key): Promise<boolean> {
+  if (!vault) return key === "session" ? setSession(undefined) : setPending(undefined);
+  const saved = (await persist(key, null)) || (await persist(key, null));
+  const oldFile = dropOld(key);
+  if (!saved || !oldFile) {
+    unsaved.add(key); // the next vault retry saves the kept sign-in again
+    return false;
+  }
+  memory[key] = undefined;
+  return true;
 }
 
 function getSession(): Session | undefined {
@@ -361,10 +380,9 @@ export async function browserAccount(action: "status" | "connect" | "disconnect"
     // locked file on Windows, a vault timeout) would sign the user back in:
     // the session, the half-finished browser login (a restart resumes it)
     // and the old 1.0.0 files. Try each delete twice, then say so.
-    const pendingGone = (await setPending(undefined)) || (await persist("pending"));
-    const sessionGone = (await setSession(undefined)) || (await persist("session"));
-    if (!pendingGone || !sessionGone || !dropOld("pending") || !dropOld("session"))
-      throw new Error("Couldn't sign out of Grok Bot. Try again.");
+    const pendingGone = await forget("pending");
+    const sessionGone = await forget("session");
+    if (!pendingGone || !sessionGone) throw new Error("Couldn't sign out of Grok Bot. Try again.");
     return { state: "signed_out" };
   }
   if (browserSignedIn()) return { state: "connected" };
