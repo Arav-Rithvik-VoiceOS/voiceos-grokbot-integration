@@ -114,7 +114,8 @@ test("a pasted file in the new-group pane is uploaded to the new group and sent 
   await settle(150);
   expect(writes(calls).map((c) => c.name)).toEqual(["grokbot_card_group_create", "grokbot_card_upload", "grokbot_card_send"]);
   const [create, upload, send] = writes(calls);
-  expect(create.args).toEqual({ members: ["b0", "b1"], groupName: "Test" });
+  // Always a new group: the pane opened because voice found none with these bots.
+  expect(create.args).toEqual({ members: ["b0", "b1"], groupName: "Test", newGroup: true });
   expect(upload.args).toMatchObject({ bot: "g9", name: "notes.txt" });
   expect(send.args).toEqual({ bot: "g9", message: "Kick off", attachments: [{ path: "/up/notes.txt", name: "notes.txt" }] });
   // The pane is the group's own chat now, so a retry goes to that group, never a second create.

@@ -355,8 +355,8 @@ function gbDrawNew(){const c=$('#chat'),n=gbNew;if(!n)return;const picked=n.memb
  $$('[data-pick]',m).forEach(r=>r.onclick=()=>{const id=r.dataset.pick;n.members=n.members.includes(id)?n.members.filter(x=>x!==id):[...n.members,id];gbDrawNew();gbSaveNew()});
  $('#msg',c).placeholder=picked.length?'Message '+picked.map(b=>b.name).join(', '):'Message the group';report()}
 /* The new-group pane's Send (VOS-1672). Pasted or picked files can only upload to a group's id, so Send gets
-   the group first: grokbot_card_group_create finds the one with exactly these bots (or makes it, by the same
-   rule as a group send). The pane then becomes that group's chat at once, and the message goes exactly as
+   the group first: grokbot_card_group_create always makes a new one. The pane only opens when voice found no
+   group with exactly these bots (or asked for a new one), so Send never reuses or renames a group. The pane then becomes that group's chat at once, and the message goes exactly as
    in any open chat (gbSend): files upload to the group, then text and files go as one message. A retry
    after that is a send to the group, never a second create. Until the group exists, Send stays off and the
    text and files stay in the box. */
@@ -370,7 +370,7 @@ function gbNewSend(v){const n=gbNew,c=$('#chat'),input=$('#msg',c),sb=$('.send',
  const members=n.members.slice(),groupName=n.name.trim();
  // A drafted voice message's notch files: Grok Bot holds them for exactly these bots, and moves them to the group.
  const held=files.filter(f=>f.held).map(f=>f.held);
- invoke('grokbot_card_group_create',{members,groupName,...(n.forceNew?{newGroup:true}:{}),...(held.length?{heldFiles:held}:{})})
+ invoke('grokbot_card_group_create',{members,groupName,newGroup:true,...(held.length?{heldFiles:held}:{})})
   .then(r=>{let body=null;try{body=unpackResult(r)}catch(err){throw {status:'failed',error:err.message}}
    // A timed-out create may have made the group: it is not "Not sent", and a retry must not be blind.
    if(body&&body.unconfirmed)throw {status:'unknown'};

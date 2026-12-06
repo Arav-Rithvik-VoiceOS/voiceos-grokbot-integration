@@ -59,11 +59,11 @@ test("the card recognizes Grok Bot's 'no longer ready' answer", () => {
 // notch files show there and go with that pane's Send, and a pane voice opened
 // with newGroup keeps that flag (also across a reopened notch). Send gets the
 // group first (the held files move to it), then sends there like any group chat.
-test("the new-group pane shows held files and sends them, with newGroup when voice asked for one", () => {
+test("the new-group pane shows held files and sends them, always to a new group", () => {
   const adapter = readFileSync(join(import.meta.dir, "../widgets/show-adapter.js"), "utf8");
   expect(adapter).toContain("gbShowHeld(c,'new')");
   expect(adapter).toContain("forceNew:!!o.newGroup");
   expect(adapter).toContain("...(gbNew.forceNew?{newGroup:true}:{})");
-  expect(adapter).toContain("invoke('grokbot_card_group_create',{members,groupName,...(n.forceNew?{newGroup:true}:{}),...(held.length?{heldFiles:held}:{})})");
+  expect(adapter).toContain("invoke('grokbot_card_group_create',{members,groupName,newGroup:true,...(held.length?{heldFiles:held}:{})})");
   expect(adapter).toContain("gbSend(p,v,files)");
 });
